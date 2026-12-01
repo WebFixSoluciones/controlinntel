@@ -137,7 +137,7 @@ const filterClass = "rounded-lg border px-3 py-1.5 text-xs font-semibold focus-v
 
 export function RecurringScheduleControl({ clients, services, refresh }: ControlProps) {
   const { showConfirm, showSuccess, showError } = useToast();
-  const [month, setMonth] = useState("");
+  const [selectedDate, setSelectedDate] = useState("");
   const [filter, setFilter] = useState<RowStatus | "all">("all");
   const [requestVersion, setRequestVersion] = useState(0);
   const [result, setResult] = useState<LoadResult | null>(null);
@@ -147,19 +147,19 @@ export function RecurringScheduleControl({ clients, services, refresh }: Control
 
   useEffect(() => {
     let ignore = false;
-    const query = month ? `?date=${month}-01` : "";
+    const query = selectedDate ? `?date=${selectedDate}` : "";
     api<ScheduleControlData>(`/api/commercial/recurring-control${query}`).then(
       data => { if (!ignore) setResult({ data }); },
       error => { if (!ignore) setResult({ error: error instanceof Error ? error.message : "No se pudo consultar la emisión automática." }); },
     );
     return () => { ignore = true; };
-  }, [month, requestVersion]);
+  }, [selectedDate, requestVersion]);
 
-  const changeMonth = (value: string) => {
-    if (value === month || (value && !/^\d{4}-(0[1-9]|1[0-2])$/.test(value))) return;
+  const changeDate = (value: string) => {
+    if (value === selectedDate || (value && !/^\d{4}-\d{2}-\d{2}$/.test(value))) return;
     setResult(null);
     setFilter("all");
-    setMonth(value);
+    setSelectedDate(value);
   };
   const refreshPreview = () => {
     setResult(null);
@@ -211,7 +211,7 @@ export function RecurringScheduleControl({ clients, services, refresh }: Control
           <div>
             <h2 id="recurring-preview-title" className="text-base font-bold text-slate-900">Previsualización de la emisión automática</h2>
             <p className="mt-1 max-w-2xl text-sm text-slate-600">
-              La emisión de notas de venta se programa para el día 1. Los posibles duplicados quedan en revisión.
+              La emisión de notas de venta sigue la fecha de cada período del servicio. Los posibles duplicados quedan en revisión.
             </p>
             {data && (
               <p className="mt-2 text-xs text-slate-700">
@@ -222,11 +222,11 @@ export function RecurringScheduleControl({ clients, services, refresh }: Control
           </div>
           <div className="flex flex-wrap items-end gap-2">
             <label className="grid gap-1 text-xs font-semibold text-slate-700">
-              Mes de ejecución
+              Fecha de emisión
               <input
-                type="month"
-                value={month || data?.date.slice(0, 7) || ""}
-                onChange={event => changeMonth(event.currentTarget.value)}
+                type="date"
+                value={selectedDate || data?.date || ""}
+                onChange={event => changeDate(event.currentTarget.value)}
                 className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-normal text-slate-800"
               />
             </label>
@@ -249,12 +249,12 @@ export function RecurringScheduleControl({ clients, services, refresh }: Control
           <>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 pb-3 text-sm">
               <span className="font-semibold text-slate-800">
-                {month ? "Fecha consultada" : "Próxima ejecución"}{" "}
+                {selectedDate ? "Fecha consultada" : "Hoy en Quito"}{" "}
                 <time dateTime={data.date}>{formatDateEC(data.date, "human")}</time>
               </span>
-              {month && (
-                <button type="button" onClick={() => changeMonth("")} className="text-xs font-semibold text-blue-700 underline">
-                  Ver próxima ejecución
+              {selectedDate && (
+                <button type="button" onClick={() => changeDate("")} className="text-xs font-semibold text-blue-700 underline">
+                  Ver hoy
                 </button>
               )}
             </div>

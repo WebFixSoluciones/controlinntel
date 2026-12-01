@@ -2,7 +2,7 @@
   "crons": [
     {
       "path": "/api/commercial/recurring-schedule",
-      "schedule": "0 6 1-7 * *"
+      "schedule": "*/15 * * * *"
     },
     {
       "path": "/api/commercial/renewal-reminders",

@@ -372,10 +372,10 @@ async function cancelSalePeriods(c: Context, invoice: Row) {
   }
 }
 
-async function issueRecurringSale(c: Context, clientId: string, plans: EligibleServicePeriod[], expectedPaymentMethod?: string) {
-  return issueSale(c, { documentType: "nota_venta", status: "registrado", clientId, date: c.today,
+async function issueRecurringSale(c: Context, clientId: string, plans: EligibleServicePeriod[], expectedPaymentMethod?: string, emissionDate = c.today) {
+  return issueSale(c, { documentType: "nota_venta", status: "registrado", clientId, date: emissionDate,
     items: plans.map(plan => plan.line), saleChannel: "servicio", paymentMethod: "credito",
-    creditDueDate: paymentDueOnIssue(plans, c.today), expectedPaymentMethod, recurring: true });
+    creditDueDate: paymentDueOnIssue(plans, emissionDate), expectedPaymentMethod, recurring: true });
 }
 
 async function execute(c:Context, action:CommercialCommand["action"], data:Row):Promise<any> {
@@ -1040,7 +1040,7 @@ async function scheduledClientPeriods(c: Context, clientId: string, date: string
 }
 
 export async function previewScheduledRecurringBilling(db: Firestore, date: string) {
-  if (!validDate(date) || !date.endsWith("-01")) throw new HttpError(400, "Selecciona un mes válido para la vista previa.");
+  if (!validDate(date)) throw new HttpError(400, "Selecciona una fecha válida para la vista previa.");
   const clientIds = await scheduledClients(db);
   const rows: Awaited<ReturnType<typeof scheduledClientPeriods>>[number]["row"][] = [];
   for (let offset = 0; offset < clientIds.length; offset += 8) {
@@ -1053,20 +1053,22 @@ export async function previewScheduledRecurringBilling(db: Firestore, date: stri
 
 export async function runScheduledRecurringBilling(db: Firestore, today = getEcuadorDate(), date = today, stopAt = Date.now() + 45_000) {
   const skipped = { date, issued: 0, reviewCount: 0, failures: [], pendingCount: 0 };
-  if (!validDate(today) || !validDate(date) || !date.endsWith("-01")
-    || today.slice(0, 7) !== date.slice(0, 7) || Number(today.slice(-2)) > 7) return skipped;
+  if (!validDate(today) || !validDate(date) || date > today) return skipped;
   const runRef = db.collection("recurringScheduleRuns").doc(date);
   const invocation = randomUUID();
   const startedAt = new Date().toISOString();
   const runState = await db.runTransaction(async tx => {
     const previous = (await tx.get(runRef)).data();
-    if (previous?.status === "completed" || (previous?.status === "running"
+    // Revisar altas posteriores al primer barrido y volver a comprobar el día al cerrarlo.
+    const checkedRecently = previous?.dailyCalendar && previous.checkedOn === today &&
+      Date.now() - Date.parse(previous.completedAt) < 3_600_000;
+    if ((previous?.status === "completed" && checkedRecently) || (previous?.status === "running"
       && Date.now() - Date.parse(previous.startedAt) < 90_000)) return null;
-    tx.set(runRef, { ...previous, date, invocation, startedAt, status: "running", issued: previous?.issued || 0, reviewCount: previous?.reviewCount || 0 });
+    tx.set(runRef, { ...previous, date, invocation, startedAt, dailyCalendar: true, checkedOn: today, status: "running", issued: previous?.issued || 0, reviewCount: previous?.reviewCount || 0 });
     return {
-      cursor: typeof previous?.cursor === "string" ? previous.cursor : "",
-      reviewCount: previous?.cursor ? Number(previous.reviewCount || 0) : 0,
-      failures: (previous?.cursor ? previous.failures || [] : []) as { clientId: string; error: string }[],
+      cursor: previous?.dailyCalendar && typeof previous.cursor === "string" ? previous.cursor : "",
+      reviewCount: previous?.dailyCalendar && previous.cursor ? Number(previous.reviewCount || 0) : 0,
+      failures: (previous?.dailyCalendar && previous.cursor ? previous.failures || [] : []) as { clientId: string; error: string }[],
     };
   });
   if (!runState) return skipped;
@@ -1098,7 +1100,7 @@ export async function runScheduledRecurringBilling(db: Firestore, today = getEcu
         if (!ready.length) return { created: false, review };
         const methods = new Set(ready.map(entry => entry.paymentMethod));
         const plans = ready.map(entry => entry.plan);
-        const invoice = await issueRecurringSale(c, clientId, plans, methods.size === 1 ? [...methods][0] : undefined);
+        const invoice = await issueRecurringSale(c, clientId, plans, methods.size === 1 ? [...methods][0] : undefined, date);
         c.commit("scheduledRecurringBilling", { invoiceId: invoice.id, scheduledDate: date }, digest([date, clientId, plans.map(plan => plan.key)]));
         tx.update(runRef, { issued: Number(run.issued || 0) + 1 });
         return { created: true, review };

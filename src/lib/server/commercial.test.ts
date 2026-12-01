@@ -815,6 +815,16 @@ const servicePayload=(extra={})=>({clientId:"a",inventoryProductId:"srv",planId:
 
 const runSchedule = (db: Database, date: string) => runScheduledRecurringBilling(db as unknown as Firestore, date);
 
+test("El calendario solo emite los servicios del día contratado y recupera una fecha de otro mes", async () => {
+  const db = new Database(initial());
+  await run(db, "assignService", servicePayload({ contractStartDate: "2026-12-01" }));
+  await run(db, "assignService", servicePayload({ contractStartDate: "2026-12-03", cycleAnchor: "aniversario" }));
+  assert.equal((await runSchedule(db, "2026-12-01")).issued, 1);
+  assert.equal((await runSchedule(db, "2026-12-02")).issued, 0);
+  assert.equal((await runScheduledRecurringBilling(db as unknown as Firestore, "2027-01-01", "2026-12-03")).issued, 1);
+  assert.deepEqual(db.list("billingInvoices").map(note => [note.date, note.items.length]), [["2026-12-01", 1], ["2026-12-03", 1]]);
+});
+
 test("La exclusión se limita al período y desactivar el automático permite emitir manualmente", async () => {
   const db = new Database(initial());
   const svc = await run(db, "assignService", servicePayload({ automaticBillingEnabled: false }));
@@ -830,15 +840,15 @@ test("La exclusión se limita al período y desactivar el automático permite em
 test("La vista previa detecta una nota previa y la conciliación vincula el período sin duplicar cartera", async () => {
   const db = new Database(initial());
   const svc = await run(db, "assignService", servicePayload({ cycleAnchor: "aniversario", contractStartDate: "2026-11-05" }));
-  const note = await run(db, "issueSale", sale("a", { date: "2026-11-20" }));
+  const note = await run(db, "issueSale", sale("a", { date: "2026-11-05" }));
   const storedNote = structuredClone(db.row("billingInvoices", note.id));
-  const preview = () => previewScheduledRecurringBilling(db as unknown as Firestore, "2026-12-01");
+  const preview = () => previewScheduledRecurringBilling(db as unknown as Firestore, "2026-11-05");
   const row = (await preview()).rows.find(row => row.serviceId === svc.id);
   assert.equal(row?.status, "review");
   assert.equal(row?.candidateInvoiceId, note.id);
-  assert.equal((await runSchedule(db, "2026-12-01")).issued, 0);
+  assert.equal((await runSchedule(db, "2026-11-05")).issued, 0);
   assert.equal(db.list("billingInvoices").length, 1);
-  assert.equal(db.row("recurringScheduleRuns", "2026-12-01").reviewCount, 1);
+  assert.equal(db.row("recurringScheduleRuns", "2026-11-05").reviewCount, 1);
   await run(db, "reconcileRecurringPeriod", { serviceId: svc.id, periodStart: "2026-11-05", invoiceId: note.id });
   assert.equal((await preview()).rows.find(row => row.serviceId === svc.id)?.status, "issued");
   assert.equal(db.list("billingInvoices").length, 1);
@@ -846,16 +856,16 @@ test("La vista previa detecta una nota previa y la conciliación vincula el per�
   assert.deepEqual(db.row("billingInvoices", note.id), storedNote);
   await run(db, "cancelSale", { id: note.id });
   assert.equal((await preview()).rows.find(row => row.serviceId === svc.id)?.status, "cancelled");
-  assert.equal((await runSchedule(db, "2026-12-01")).issued, 0);
+  assert.equal((await runSchedule(db, "2026-11-05")).issued, 0);
 });
 
-test("Un reintento del mismo mes conserva la fecha real de emisión y acumula una sola nota", async () => {
+test("Un reintento conserva la fecha contractual de emisión y acumula una sola nota", async () => {
   const db = new Database(initial());
   await run(db, "assignService", servicePayload({ contractStartDate: "2026-12-01" }));
   const cl = db as unknown as Firestore;
   assert.equal((await runScheduledRecurringBilling(cl, "2026-12-02", "2026-12-01")).issued, 1);
   assert.equal((await runScheduledRecurringBilling(cl, "2026-12-03", "2026-12-01")).issued, 0);
-  assert.equal(db.list("billingInvoices")[0].date, "2026-12-02");
+  assert.equal(db.list("billingInvoices")[0].date, "2026-12-01");
   assert.equal(db.row("recurringScheduleRuns", "2026-12-01").issued, 1);
 });
 
@@ -914,13 +924,13 @@ test("La fecha elegida persiste y la corrida emite el mismo período de la vista
   assert.equal(db.list("billingInvoices").length, 0);
   assert.equal((await runSchedule(db, "2026-12-01")).issued, 0);
   const preview = previewScheduledService(assigned, "2026-11-07");
-  assert.equal(preview.emissionDate, "2027-01-01");
-  assert.equal((await runSchedule(db, "2027-01-01")).issued, 1);
+  assert.equal(preview.emissionDate, "2026-12-07");
+  assert.equal((await runSchedule(db, "2026-12-07")).issued, 1);
   const invoice = db.list("billingInvoices")[0];
   assert.equal(invoice.items[0].description, preview.plans?.[0].line.description);
   assert.equal(invoice.items[0].periodStart, "2026-12-07");
   assert.equal(invoice.total, 115);
-  assert.equal((await runSchedule(db, "2027-01-01")).issued, 0);
+  assert.equal((await runSchedule(db, "2026-12-07")).issued, 0);
   await assert.rejects(run(db, "editService", { id: assigned.id, billingPeriodStartDate: "2026-12-20" }), /se cruza/);
   await run(db, "editService", { id: assigned.id, billingPeriodStartDate: "2027-01-07" });
   assert.equal(db.row("clientServices", assigned.id).billingPeriodStartDate, "2027-01-07");
@@ -985,30 +995,30 @@ test("La corrida del día 1 distingue prepago, pospago, servicios excluidos y re
   assert.equal(postpaidNote.items[0].periodStart, "2026-11-01");
 });
 
-test("Los ciclos aniversario se programan para el primer día disponible y conservan el período anual pospago", () => {
+test("Los ciclos aniversario se programan para el día de emisión del período y conservan el período anual pospago", () => {
   const service = { id: "anniversary", ...servicePayload({ contractStartDate: "2026-11-05", cycleAnchor: "aniversario" }) };
   assert.deepEqual(scheduledServicePeriods(service, "2026-11-01"), []);
-  assert.deepEqual(scheduledServicePeriods(service, "2026-12-01").map(plan => plan.periodStart), ["2026-11-05"]);
+  assert.deepEqual(scheduledServicePeriods(service, "2026-11-05").map(plan => plan.periodStart), ["2026-11-05"]);
   const annual = { ...service, billingType: "pospago", billingFrequency: "anual" };
   assert.deepEqual(scheduledServicePeriods(annual, "2027-11-01"), []);
-  assert.deepEqual(scheduledServicePeriods(annual, "2027-12-01").map(plan => plan.periodStart), ["2026-11-05"]);
+  assert.deepEqual(scheduledServicePeriods(annual, "2027-11-05").map(plan => plan.periodStart), ["2026-11-05"]);
   const newAfterRun = { ...service, contractStartDate: "2026-11-01", createdAt: "2026-11-01T15:00:00Z" };
-  assert.deepEqual(scheduledServicePeriods(newAfterRun, "2026-12-01").map(plan => plan.periodStart), ["2026-11-01", "2026-12-01"]);
+  assert.deepEqual(scheduledServicePeriods(newAfterRun, "2026-12-01").map(plan => plan.periodStart), ["2026-12-01"]);
 });
 
 test("La vista previa comparte fechas, descripción y cálculo con la emisión programada", () => {
   const service = { id: "qa", ...servicePayload({ contractStartDate: "2026-11-05", cycleAnchor: "aniversario", createdAt: "2026-11-05T18:00:00Z" }) };
   const prepaid = previewScheduledService(service, "2026-11-06");
-  assert.equal(prepaid.emissionDate, "2026-12-01");
-  assert.equal(prepaid.dueDate, "2026-12-01");
-  assert.equal(prepaid.plans?.[0].line.description, "Período del 05/11/2026 al 04/12/2026 (PREPAGO)");
-  assert.deepEqual(prepaid.plans, scheduledServicePeriods(service, "2026-12-01"));
+  assert.equal(prepaid.emissionDate, "2026-12-05");
+  assert.equal(prepaid.dueDate, "2027-01-01");
+  assert.equal(prepaid.plans?.[0].line.description, "Período del 05/12/2026 al 04/01/2027 (PREPAGO)");
+  assert.deepEqual(prepaid.plans, scheduledServicePeriods(service, "2026-12-05"));
 
   const postpaid = previewScheduledService({ ...service, billingType: "pospago" }, "2026-11-06");
-  assert.equal(postpaid.emissionDate, "2027-01-01");
+  assert.equal(postpaid.emissionDate, "2026-12-05");
   assert.equal(postpaid.plans?.[0].line.description, "Período del 05/11/2026 al 04/12/2026 (POSPAGO)");
 
-  const calendar = previewScheduledService({ ...service, cycleAnchor: "calendario", firstPeriodPolicy: "prorrateo" }, "2026-11-06");
+  const calendar = previewScheduledService({ ...service, cycleAnchor: "calendario", firstPeriodPolicy: "prorrateo" }, "2026-11-05");
   assert.equal(calendar.plans?.[0].line.description, "Período del 05/11/2026 al 30/11/2026 (PREPAGO)");
   assert.equal(calendar.plans?.[0].line.unitPrice, 86.67);
   assert.equal(previewScheduledService({ ...service, contractEndDate: "2026-11-09" }, "2026-11-06").reason, "El ciclo excede el contrato; requiere ajuste o renovación.");

@@ -465,7 +465,7 @@ export function RecurringBillingView({ onOpenInvoiceRide }: RecurringBillingView
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-xs text-slate-700">
-        <span>La emisión automática se ejecuta el día 1. Para emitir manualmente, selecciona el mes de inicio del período; puedes anticipar prepago o postpago dentro del contrato. Para notas independientes de otros meses, utiliza Nueva venta.</span>
+        <span>La emisión automática se ejecuta en la fecha de emisión de cada período. Para emitir manualmente, selecciona el mes de inicio del período; puedes anticipar prepago o postpago dentro del contrato. Para notas independientes de otros meses, utiliza Nueva venta.</span>
         {clientFilter && (
           <Link href="/ventas?sub=recurrentes" className="font-bold text-[#004ac6] hover:underline">
             Ver todos los clientes

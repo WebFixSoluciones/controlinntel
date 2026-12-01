@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
+import { addDays } from "@/lib/commercial-core";
 import { getEcuadorDate } from "@/lib/date-utils";
 import { adminServices } from "@/lib/server/admin";
 import { runScheduledRecurringBilling } from "@/lib/server/commercial";
@@ -17,10 +18,28 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Acceso restringido." }, { status: 401 });
   }
   const today = getEcuadorDate();
-  if (Number(today.slice(-2)) > 7) return NextResponse.json({ date: today, issued: 0, skipped: true });
   try {
-    const result = await runScheduledRecurringBilling(adminServices().db, today, `${today.slice(0, 7)}-01`);
-    return NextResponse.json(result, { status: result.failures.length ? 500 : 200 });
+    const { db } = adminServices();
+    const deadline = Date.now() + 45_000;
+    const current = await runScheduledRecurringBilling(db, today, today, deadline);
+    const checkpoint = db.collection("recurringScheduleState").doc("daily");
+    // Primer día autorizado para el nuevo calendario. Los períodos anteriores
+    // ya fueron administrados mediante los lotes mensuales.
+    const nextDate: string = (await checkpoint.get()).get("nextDate") ?? "2026-12-01";
+    let recovery;
+    if (nextDate < today && Date.now() < deadline) {
+      recovery = await runScheduledRecurringBilling(db, today, nextDate, deadline);
+      const run = db.collection("recurringScheduleRuns").doc(nextDate);
+      await db.runTransaction(async tx => {
+        const state = (await tx.get(run)).data();
+        const cursor = (await tx.get(checkpoint)).data();
+        if ((cursor?.nextDate ?? "2026-12-01") === nextDate && state?.completedAt &&
+          state.status !== "running" && !state.failures?.length && !state.pendingCount) {
+          tx.set(checkpoint, { nextDate: addDays(nextDate, 1) });
+        }
+      });
+    }
+    return NextResponse.json({ ...current, recovery }, { status: current.failures.length || recovery?.failures.length ? 500 : 200 });
   } catch (error) {
     console.error("[recurring-schedule] Falló la ejecución:", error);
     return NextResponse.json({ error: "No se pudo procesar la facturación programada." }, { status: 503 });

@@ -74,7 +74,7 @@ function ServiceBillingPreview({ service, today }: { service: Record<string, unk
         <p className="mt-2">Próxima emisión automática prevista {formatDateEC(scheduled.emissionDate)} · Vencimiento previsto {formatDateEC(scheduled.dueDate)} · Total de la emisión ${safeNumber(calculateLines(scheduled.plans.map(plan => plan.line)).total)}</p>
         <ul className="mt-1 text-[11px] text-slate-600">{scheduled.plans.map(plan => <li key={plan.key}>{plan.line.description}</li>)}</ul>
       </> : <p className="mt-2 text-amber-800">{scheduled.reason}</p>}
-      <p className="mt-2 text-[11px] text-slate-600">El fin del período se calcula con la frecuencia elegida. En prepago se cobra desde el inicio; en pospago, después del fin. La emisión automática se procesa el día 1.</p>
+      <p className="mt-2 text-[11px] text-slate-600">El fin del período se calcula con la frecuencia elegida. En prepago se cobra desde el inicio; en pospago, después del fin. La emisión automática se procesa en la fecha de emisión del período.</p>
     </div>
   );
 }
@@ -563,7 +563,7 @@ export function ClientContractTab({ client }: { client: Client }) {
         installationAddress: client.address || "Dirección Principal",
         installationDate: newSvcStartDate || getEcuadorDate(),
       });
-      showSuccess("Servicio asignado", "La nota de venta se generará en el ciclo elegible del día 1 o por emisión manual en Ventas recurrentes.");
+      showSuccess("Servicio asignado", "La nota de venta se generará en la fecha prevista del período o por emisión manual en Ventas recurrentes.");
       setSelectedService(null);
       setServiceSearchQuery("");
       setNewSvcName("");

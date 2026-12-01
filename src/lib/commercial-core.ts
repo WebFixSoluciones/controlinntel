@@ -1,4 +1,4 @@
-import { addMonthsSafely, diffInCalendarDays, formatDateEC, getEcuadorDate } from "./date-utils.ts";
+import { addMonthsSafely, diffInCalendarDays, formatDateEC } from "./date-utils.ts";
 import { calculateLineAmounts, roundUnitPrice, inclusiveUnitPrice, roundCurrency } from "./pricing.ts";
 
 export type RecordData = Record<string, any>;
@@ -127,17 +127,14 @@ export function paymentDueOnIssue(plans: EligibleServicePeriod[], emissionDate: 
 }
 
 export function scheduledServicePeriods(service: RecordData, today: string): EligibleServicePeriod[] {
-  if (!validDate(today) || !today.endsWith("-01") || service.automaticBillingEnabled === false) return [];
-  const previousRun = addMonthsSafely(today, -1);
-  const registeredDate = typeof service.createdAt === "string" && Number.isFinite(Date.parse(service.createdAt))
-    ? getEcuadorDate(service.createdAt) : "";
+  if (!validDate(today) || service.automaticBillingEnabled === false) return [];
   const periods: EligibleServicePeriod[] = [];
-  // Un ciclo anual pospago puede haberse iniciado hasta trece meses antes de la corrida.
-  for (let offset = 13; offset >= 0; offset--) {
+  // Un período pospago anual comienza doce meses antes de su emisión.
+  for (let offset = 12; offset >= 0; offset--) {
     const [year, month] = addMonthsSafely(today, -offset).split("-").map(Number);
     if (year < 2020 || year > 2100) continue;
-    const plan = planServicePeriod(service, month, year, today);
-    if (plan.eligible && (plan.issueDate > previousRun || (plan.issueDate === previousRun && registeredDate >= previousRun))) periods.push(plan);
+    const plan = servicePeriod(service, month, year);
+    if (plan.eligible && plan.issueDate === today) periods.push(plan);
   }
   return periods;
 }
@@ -152,18 +149,17 @@ export function previewScheduledService(service: RecordData, today: string) {
     return { reason: "La vigencia debe terminar en la fecha de inicio o después." };
   }
   const startMonth = start.slice(0, 7) + "-01";
-  const nextRun = addMonthsSafely(today.slice(0, 7) + "-01", 1);
-  const from = startMonth > nextRun ? startMonth : nextRun;
-  for (let index = 0; index <= 13; index++) {
-    const emissionDate = addMonthsSafely(from, index);
-    const plans = scheduledServicePeriods(service, emissionDate).filter(plan => {
-      const periodMonth = plan.periodStart.slice(0, 7);
-      const annualAlreadyBilled = service.billingFrequency === "anual" && service.lastBilledPeriod === periodMonth.slice(0, 4);
-      return !annualAlreadyBilled && (!service.lastBilledPeriod || periodMonth > service.lastBilledPeriod);
-    });
-    if (plans.length) {
-      return { emissionDate, plans, dueDate: paymentDueOnIssue(plans, emissionDate) };
-    }
+  const earliest = addMonthsSafely(today.slice(0, 7) + "-01", -12);
+  const from = startMonth > earliest ? startMonth : earliest;
+  for (let index = 0; index <= 25; index++) {
+    const [year, month] = addMonthsSafely(from, index).split("-").map(Number);
+    if (year < 2020 || year > 2100) continue;
+    const plan = servicePeriod(service, month, year);
+    if (!plan.eligible || plan.issueDate < today) continue;
+    const period = plan.periodStart.slice(0, 7);
+    if (service.lastBilledPeriod && (period <= service.lastBilledPeriod ||
+      (service.billingFrequency === "anual" && period.slice(0, 4) === service.lastBilledPeriod))) continue;
+    return { emissionDate: plan.issueDate, plans: [plan], dueDate: plan.dueDate };
   }
   const first = planServicePeriod(service, month, year, addMonthsSafely(start, 13));
   return { reason: first.eligible ? "No hay un período pendiente para las próximas corridas. Revisa la vigencia en Ventas recurrentes." : first.reason };

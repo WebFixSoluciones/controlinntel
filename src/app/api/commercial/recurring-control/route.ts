@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getEcuadorDate, addMonthsSafely } from "@/lib/date-utils";
+import { getEcuadorDate } from "@/lib/date-utils";
 import { canAccessSubmodule, canUser, canViewFinancialAmounts, canViewServicePrices } from "@/lib/permissions";
 import { adminServices } from "@/lib/server/admin";
 import { previewScheduledRecurringBilling } from "@/lib/server/commercial";
@@ -17,10 +17,7 @@ export async function GET(request: NextRequest) {
     requirePermission(user, "manage_finance");
     if (!canAccessSubmodule(user, "ventas", "recurrentes")) throw new HttpError(403, "No tienes acceso a Ventas recurrentes.");
     const { db } = adminServices();
-    const today = getEcuadorDate();
-    const first = `${today.slice(0, 7)}-01`;
-    const date = request.nextUrl.searchParams.get("date")
-      || (Number(today.slice(-2)) <= 7 ? first : addMonthsSafely(first, 1));
+    const date = request.nextUrl.searchParams.get("date") || getEcuadorDate();
     const [preview, log] = await Promise.all([
       previewScheduledRecurringBilling(db, date),
       db.collection("recurringScheduleRuns").orderBy("date", "desc").limit(12).get(),
