@@ -38,8 +38,8 @@ function renderInventory(snapshot: Record<string, unknown>, tab = "servicios", s
     assert.ok(file, base);
     const cached = loaded.get(file);
     if (cached) return cached.exports;
-    const module = { exports: {} };
-    loaded.set(file, module);
+    const testModule = { exports: {} };
+    loaded.set(file, testModule);
     if (!compiled.has(file)) {
       const { outputText } = ts.transpileModule(readFileSync(file, "utf8"), {
         compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, esModuleInterop: true },
@@ -53,8 +53,8 @@ function renderInventory(snapshot: Record<string, unknown>, tab = "servicios", s
       return require(id);
     };
     const evaluate = vm.compileFunction(compiled.get(file)!, ["require", "module", "exports"], { filename: file });
-    evaluate(requireFrom, module, module.exports);
-    return module.exports;
+    evaluate(requireFrom, testModule, testModule.exports);
+    return testModule.exports;
   }
 
   const { InventoryManager } = load(fileURLToPath(new URL("./InventoryManager.tsx", import.meta.url)));
