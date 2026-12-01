@@ -4,7 +4,8 @@ import { BackButton } from "@/components/ui/BackButton";
 import {canRoleAction} from "@/lib/permissions";
 import React, { useState, useMemo, useRef } from "react";
 import Link from "next/link";
-import { isClosedTicketStatus } from "@/lib/ticket-status";
+import { isClosedTicketStatus, isEarlierDuplicateCandidate } from "@/lib/ticket-status";
+import { api } from "@/lib/api-client";
 import { departmentLabel } from "@/lib/ticket-departments";
 import { useApp } from "@/lib/state";
 import { useToast } from "@/lib/toast-context";
@@ -66,11 +67,12 @@ export function TicketDetail({ id, onBack, resolveOnOpen }: TicketDetailProps) {
     replyToTicket,
     updateTicketStatus,
     updateTicketDetails,
+    refresh,
   } = useApp();
   const canReply = canRoleAction(currentUser,"tickets","canReplyTicket");
   const canEdit = canRoleAction(currentUser,"tickets","canEditTicket");
   const canResolve = canReply && canRoleAction(currentUser,"tickets","canResolveTickets");
-  const { showSuccess, showError } = useToast();
+  const { showSuccess, showError, showConfirm } = useToast();
 
   const ticket = tickets.find((t) => t.id === id);
   const client = clients.find((c) => c.id === ticket?.clientId);
@@ -108,6 +110,25 @@ export function TicketDetail({ id, onBack, resolveOnOpen }: TicketDetailProps) {
       </div>
     );
   }
+
+  const duplicateOriginals = canEdit && canRoleAction(currentUser, "tickets", "canResolveTickets")
+    && ticket.status === "abierto" && !ticket.messages?.length
+    ? otherTickets.filter(original => isEarlierDuplicateCandidate(ticket, original)) : [];
+  const original = duplicateOriginals.length === 1 ? duplicateOriginals[0] : undefined;
+
+  const confirmDuplicate = () => {
+    if (!original) return;
+    showConfirm("Cerrar como duplicado", `Se cerrará ${ticket.ticketNumber} como duplicado de ${original.ticketNumber}. El expediente de ambos se conserva.`,
+      async () => {
+        try {
+          await api("/api/data", { action: "closeDuplicateTicket", id: ticket.id, originalId: original.id });
+          await refresh();
+          showSuccess("Duplicado cerrado", `Continúa la atención en ${original.ticketNumber}.`);
+        } catch (error) {
+          showError("No se pudo cerrar el duplicado", error instanceof Error ? error.message : "Actualiza el detalle del ticket.");
+        }
+      }, "Cerrar duplicado");
+  };
 
   // Handle Reply or Internal Note submission
   const handleSubmitReply = async (e: React.FormEvent) => {
@@ -203,7 +224,7 @@ export function TicketDetail({ id, onBack, resolveOnOpen }: TicketDetailProps) {
                     : "bg-emerald-50 text-emerald-700 border border-emerald-200"
                 }`}
               >
-                {ticket.status.replace(/_/g, " ")}
+                {ticket.status === "cerrado" && ticket.duplicateOfTicketNumber ? `Duplicado de ${ticket.duplicateOfTicketNumber}` : ticket.status.replace(/_/g, " ")}
               </Badge>
 
               <Badge
@@ -227,6 +248,11 @@ export function TicketDetail({ id, onBack, resolveOnOpen }: TicketDetailProps) {
 
         {/* Quick Action Buttons */}
         <div className="flex flex-wrap items-center gap-2">
+          {original && (
+            <button type="button" onClick={confirmDuplicate} className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-slate-50">
+              Cerrar como duplicado de {original.ticketNumber}
+            </button>
+          )}
           {client?.phone && (
             <a
               href={`https://wa.me/${client.phone.replace(/[^0-9]/g, "")}?text=${encodeURIComponent(

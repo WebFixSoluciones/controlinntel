@@ -600,6 +600,27 @@ test("Numeración de soporte asigna TK correlativos sin cambiar las referencias 
   assert.equal(requiresPublicTicketReply("abierto", "resuelto", { body: "Respuesta al cliente", isInternal: false }), false);
 });
 
+test("Un reintento de creación de ticket recupera el mismo número sin editarlo ni consumir otro correlativo", async () => {
+  const database = new Database(initial());
+  const db = database as unknown as Firestore;
+  const ticket = { clientId: "a", title: "Alerta operativa", description: "Revisar el enlace de prueba.", status: "abierto", priority: "media" };
+  const attempt = "dc310791-4327-4de9-97a2-4bfd371d0e31";
+  const id = `tck-${attempt}`;
+  const submit = (payload = ticket) => save(user, "tickets", payload, id, undefined, db, attempt);
+  const [first, repeated] = await Promise.all([submit(), submit()]);
+  assert.deepEqual(repeated, first);
+  assert.equal(database.list("tickets").length, 1);
+  assert.equal(database.list("operationLog").length, 1);
+  assert.equal(database.row("sequences", "supportTickets").value, 1);
+
+  const updated = await save(user, "tickets", { status: "en_progreso" }, id, first.version, db);
+  assert.deepEqual(await submit(), updated);
+  await assert.rejects(submit({ ...ticket, description: "Otro contenido para el mismo intento." }), { status: 409 });
+  const separateAttempt = "6a1de846-992d-4c24-9aee-60af409b6932";
+  const separate = await save(user, "tickets", ticket, `tck-${separateAttempt}`, undefined, db, separateAttempt);
+  assert.equal(separate.ticketNumber, "TK-002");
+});
+
 test("Los departamentos de soporte se archivan conservando los tickets y sus permisos de gestión", async () => {
   const database = new Database(initial());
   const db = database as unknown as Firestore;

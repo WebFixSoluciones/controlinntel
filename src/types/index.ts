@@ -432,6 +432,8 @@ export interface Ticket {
   id: string;
   ticketNumber: string;
   previousTicketNumber?: string;
+  duplicateOfTicketId?: string;
+  duplicateOfTicketNumber?: string;
   messages?: TicketMessage[];
   clientId: string;
   clientName: string;

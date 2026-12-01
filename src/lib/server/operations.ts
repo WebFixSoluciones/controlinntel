@@ -114,7 +114,7 @@ export async function snapshot(user: UserProfile, database?: Firestore) {
   } else result.ticketAssignees = [];
   return result;
 }
-export async function save(user:UserProfile, entity:Entity, input:DocumentData, id?:string, version?:number, database?: Firestore) {
+export async function save(user:UserProfile, entity:Entity, input:DocumentData, id?:string, version?:number, database?: Firestore, ticketCreationId?: string) {
   if (entity === "userRoleTemplates") throw new HttpError(400, "Administra los roles desde Roles y permisos.");
   if (entity === "systemConfig" && id === "arcotelConcession") { if (!canRoleAction(user,"arcotel","canManageRegulatoryData")) throw new HttpError(403,"No tienes permiso para editar la concesión."); } else requireEntityWriteAccess(user, entity, "save");
   const permission=collectionPermissions[entity];
@@ -136,10 +136,23 @@ export async function save(user:UserProfile, entity:Entity, input:DocumentData, 
   if(entity==="systemUsers")throw new HttpError(400,"Utiliza la administración de cuentas autenticadas.");
   if(entity==="auditLogs")throw new HttpError(400,"La auditoría es generada por el servidor.");
   if(entity==="billingInvoices" || fiscalCollections.has(entity)) throw new HttpError(400,"Utiliza el flujo comercial o de Facturación SRI para este comprobante.");
+  if (ticketCreationId && (entity !== "tickets" || id !== `tck-${ticketCreationId}`)) throw new HttpError(400, "Identificador de alta de ticket inválido.");
   const db = database || adminServices().db;
   const reference=db.collection(entity).doc(id || randomUUID());
+  const creationLogId = ticketCreationId ? `ticket-create-${ticketCreationId}` : undefined;
+  const requestHash = creationLogId ? digest(input) : undefined;
   return db.runTransaction(async tx=>{
     const old=await tx.get(reference);
+    if (creationLogId) {
+      if (!canRoleAction(user, "tickets", "canCreateTicket")) throw new HttpError(403, "No tienes permiso para crear tickets.");
+      const operation = (await tx.get(db.collection("operationLog").doc(creationLogId))).data();
+      if (operation || old.exists) {
+        if (!old.exists || operation?.actorId !== user.uid || operation?.source?.requestHash !== requestHash) {
+          throw new HttpError(409, "Este intento de registro ya fue utilizado. Actualiza el listado de tickets.");
+        }
+        return redact(visibleServiceData(user, entity, { ...old.data(), id: reference.id }));
+      }
+    }
     if(user.accessRoleId){
       if(entity==="projects"&&!canUser(user,"proyectos",old.exists?(input.isDeleted===true&&!old.data()?.isDeleted?"canDeleteProject":"canEditProject"):"canCreateProject"))throw new HttpError(403,"No tienes permiso para crear o editar proyectos.");
       if(entity==="projects"&&old.exists&&input.isDeleted===true&&!canUser(user,"proyectos","canEditProject")&&Object.keys(input).some(key=>!["id","version","isDeleted","deletedAt","updatedAt"].includes(key)&&digest(input[key])!==digest(old.data()?.[key])))throw new HttpError(403,"El permiso para retirar un proyecto no permite cambiar sus demás datos.");
@@ -268,7 +281,7 @@ export async function save(user:UserProfile, entity:Entity, input:DocumentData, 
       if (requiresPublicTicketReply(old.data()?.status, data.status)) {
         throw new HttpError(400, "Resuelve o cierra el ticket desde el formulario de respuesta al cliente.");
       }
-      for (const field of ["messages", "lastReplyAt", "lastReplier", "resolutionNotes", "resolvedAt"]) {
+      for (const field of ["messages", "lastReplyAt", "lastReplier", "resolutionNotes", "resolvedAt", "duplicateOfTicketId", "duplicateOfTicketNumber"]) {
         if (old.data()?.[field] !== undefined) data[field] = old.data()?.[field];
         else delete data[field];
       }
@@ -288,7 +301,8 @@ export async function save(user:UserProfile, entity:Entity, input:DocumentData, 
     }
     const updated={...data,id:reference.id,version:(old.data()?.version||0)+1,createdAt:old.data()?.createdAt||now(),updatedAt:now()};
     tx.set(reference,updated);
-    recordOperation(tx,db,user,old.exists?"UPDATE":"CREATE",[{collection:reference.parent.id,id:reference.id,beforeVersion:old.data()?.version ?? null,after:updated}]);
+    recordOperation(tx,db,user,old.exists?"UPDATE":"CREATE",[{collection:reference.parent.id,id:reference.id,beforeVersion:old.data()?.version ?? null,after:updated}],
+      creationLogId, requestHash ? { requestHash } : undefined);
     return redact(visibleServiceData(user, entity, updated));
   });
 }

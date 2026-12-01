@@ -1534,14 +1534,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   };
 
   const addTicket = async (ticketData: Omit<Ticket, "id" | "ticketNumber" | "createdAt">) => {
-    const newTicket: Ticket = {
-      ...ticketData,
-      id: "tck-" + crypto.randomUUID(),
-      ticketNumber: "",
-      createdAt: new Date().toISOString(),
-    };
-    await syncToFirestore("tickets", newTicket.id, newTicket);
-    setTickets((prev) => [newTicket, ...prev]);
+    const { key, operationId } = await pendingOperation("createTicket", ticketData);
+    const { result } = await api<{ result: Ticket }>("/api/data", { action: "createTicket", operationId, data: ticketData });
+    setTickets(prev => prev.some(ticket => ticket.id === result.id)
+      ? prev.map(ticket => ticket.id === result.id ? result : ticket)
+      : [result, ...prev]);
+    sessionStorage.removeItem(key);
   };
 
   const replyToTicket = async (

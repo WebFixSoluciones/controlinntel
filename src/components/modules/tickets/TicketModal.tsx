@@ -23,6 +23,8 @@ const CUSTOM_TOPIC = "__custom__";
 export function TicketModal({ isOpen, onClose, initialClientId }: TicketModalProps) {
   const { addTicket, clients, clientServices, ticketAssignees, ticketSubjects, ticketDepartments, currentUser } = useApp();
   const { showError, showSuccess } = useToast();
+  const savingTicket = useRef(false);
+  const [isSavingTicket, setIsSavingTicket] = useState(false);
 
   const [clientId, setClientId] = useState(() => initialClientId || clients[0]?.id || "");
   const [clientSearch, setClientSearch] = useState("");
@@ -114,9 +116,9 @@ export function TicketModal({ isOpen, onClose, initialClientId }: TicketModalPro
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (savingTicket.current) return;
     try {
-      e.preventDefault();
-
       if (!clientId) {
         showError("Cliente No Seleccionado", "Debes vincular el ticket a un cliente registrado.");
         return;
@@ -140,6 +142,8 @@ export function TicketModal({ isOpen, onClose, initialClientId }: TicketModalPro
       const service = availableServices.find((s) => s.id === selectedServiceId);
       const assignedUser = ticketAssignees.find((u) => u.displayName === assignedToName);
 
+      savingTicket.current = true;
+      setIsSavingTicket(true);
       await addTicket({
         clientId,
         clientName: client?.businessName || "Cliente Desconocido",
@@ -159,10 +163,13 @@ export function TicketModal({ isOpen, onClose, initialClientId }: TicketModalPro
         category: currentSubject?.category || "otro",
       });
 
-      showSuccess("Ticket WHMCS Generado", `Incidencia creada exitosamente y asignada al departamento correspondiente.`);
+      showSuccess("Ticket creado", "La incidencia quedó registrada en el departamento seleccionado.");
       onClose();
     } catch (error) {
       window.dispatchEvent(new CustomEvent("inntel:error", { detail: error instanceof Error ? error.message : "No se pudo guardar." }));
+    } finally {
+      savingTicket.current = false;
+      setIsSavingTicket(false);
     }
   };
 
@@ -180,7 +187,7 @@ export function TicketModal({ isOpen, onClose, initialClientId }: TicketModalPro
               <p className="text-xs text-blue-100">Registro de soporte técnico e incidencias de clientes</p>
             </div>
           </div>
-          <button type="button" aria-label="Cerrar" onClick={onClose} className="p-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/10 cursor-pointer transition-colors">
+          <button type="button" aria-label="Cerrar" disabled={isSavingTicket} onClick={onClose} className="p-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/10 cursor-pointer transition-colors disabled:opacity-50">
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -398,15 +405,17 @@ export function TicketModal({ isOpen, onClose, initialClientId }: TicketModalPro
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 text-[#737686] hover:bg-[#f8f9ff] rounded-lg font-bold cursor-pointer transition-colors"
+              disabled={isSavingTicket}
+              className="px-4 py-2 text-[#737686] hover:bg-[#f8f9ff] rounded-lg font-bold cursor-pointer transition-colors disabled:opacity-50"
             >
               Cancelar
             </button>
             <button
               type="submit"
-              className="px-4 py-2 bg-[#004ac6] hover:bg-[#2563eb] text-white rounded-lg font-bold shadow-xs cursor-pointer transition-colors"
+              disabled={isSavingTicket}
+              className="px-4 py-2 bg-[#004ac6] hover:bg-[#2563eb] text-white rounded-lg font-bold shadow-xs cursor-pointer transition-colors disabled:opacity-50"
             >
-              Generar Ticket
+              {isSavingTicket ? "Guardando…" : "Generar Ticket"}
             </button>
           </div>
         </form>

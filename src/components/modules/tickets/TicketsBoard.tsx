@@ -345,7 +345,7 @@ export function TicketsBoard({ onOpenNewModal }: TicketsBoardProps) {
                           <option value="en_progreso">En progreso</option>
                           <option value="respondido">Respondido</option>
                           <option value="en_espera">En espera</option>
-                          {isClosedTicketStatus(t.status) && <option value={t.status} disabled>{t.status === "resuelto" ? "Resuelto" : "Cerrado"}</option>}
+                          {isClosedTicketStatus(t.status) && <option value={t.status} disabled>{t.status === "resuelto" ? "Resuelto" : t.duplicateOfTicketNumber ? `Duplicado de ${t.duplicateOfTicketNumber}` : "Cerrado"}</option>}
                         </select>
                       </td>
                       <td className="whitespace-nowrap text-right tabular-nums">
