@@ -11,13 +11,13 @@ import { getEcuadorDate } from "../date-utils.ts";
 import { defaultExpenseCategories } from "../expense-categories.ts";
 import { allocateClientCredit } from "../client-credit.ts";
 import { schemas } from "./schemas.ts";
-import { canUser, canViewServicePrices, canAccessSubmodule, canViewFinancialAmounts } from "../permissions.ts";
+import { canUser, canViewServicePrices, canAccessSubmodule, canViewFinancialAmounts, canConvertBillingQuote } from "../permissions.ts";
 import { servicePriceFields, visibleServiceData } from "../service-visibility.ts";
-import { assertPurchaseActive, editPurchase, deletePurchase } from "./purchase-corrections.ts";
+import { assertPurchaseActive, availablePurchaseNumber, editPurchase, deletePurchase, resolvePurchaseSupplier } from "./purchase-corrections.ts";
 import { assertReceiptVersion, correctDirectReceipt, correctReleasedAdvance, receiptChange, verifyReceiptAccount } from "./received-payment-corrections.ts";
 import { recurringNoteMatches } from "./recurring-note-matches.ts";
 
-export const commercialActions = ["createClient", "assignService", "editService", "setServiceBillingExclusion", "reconcileRecurringPeriod", "issueSale", "editSale", "recur", "payCharge", "editReceivedPayment", "voidReceivedPayment", "advance", "editAdvance", "voidAdvance", "applyAdvance", "applyClientCredit", "cancelSale", "cancelCharge", "retireClient", "retireService", "bankMovement", "transfer", "purchase", "editPurchase", "deletePurchase", "paySupplier", "cancelAdvance", "createProduct", "editProduct", "inventoryTransfer", "inventoryAdjustment", "supplierCredit", "supplierDebit", "createBank", "editBank", "adjustBank", "manualCharge", "startRun", "processRun", "expense", "editExpense", "deleteExpense", "reverseApplication"] as const;
+export const commercialActions = ["createClient", "assignService", "editService", "setServiceBillingExclusion", "reconcileRecurringPeriod", "issueSale", "convertQuote", "editSale", "recur", "payCharge", "editReceivedPayment", "voidReceivedPayment", "advance", "editAdvance", "voidAdvance", "applyAdvance", "applyClientCredit", "cancelSale", "cancelCharge", "retireClient", "retireService", "bankMovement", "transfer", "purchase", "editPurchase", "deletePurchase", "paySupplier", "cancelAdvance", "createProduct", "editProduct", "inventoryTransfer", "inventoryAdjustment", "supplierCredit", "supplierDebit", "createBank", "editBank", "adjustBank", "manualCharge", "startRun", "processRun", "expense", "editExpense", "deleteExpense", "reverseApplication"] as const;
 export type CommercialCommand = { action: typeof commercialActions[number]; operationId: string; data: Row };
 
 export class Context {
@@ -611,6 +611,58 @@ async function execute(c:Context, action:CommercialCommand["action"], data:Row):
       return { id: service.id, period: data.period, excluded: data.excluded };
     }
     case "issueSale": return issueSale(c,data);
+    case "convertQuote": {
+      const quoteId = typeof data.quoteId === "string" ? data.quoteId : "";
+      const quote = await c.get("billingQuotes", quoteId, false);
+      if (!quote.id) throw new HttpError(404, "Cotización no encontrada.");
+      if (quote.status === "facturada" || quote.invoiceId || quote.invoiceNumber) {
+        throw new HttpError(409, "La cotización ya fue convertida.");
+      }
+      if (!Array.isArray(quote.items) || !quote.items.length) throw new HttpError(400, "La cotización no tiene partidas para convertir.");
+
+      const notes = `Nota de Venta desde Cotización ${quote.quoteNumber}. ${quote.notes || ""}`;
+      // Las conversiones anteriores guardaban este texto antes de actualizar la cotización.
+      const legacy = (await c.list("billingInvoices", "notes", notes)).find(invoice =>
+        invoice.documentType === "nota_venta" && !["anulada", "borrador"].includes(invoice.status) && invoice.clientId === quote.clientId
+        && (!quote.createdAt || !invoice.createdAt || invoice.createdAt >= quote.createdAt));
+      if (legacy) throw new HttpError(409, `La cotización ya fue convertida en la nota ${legacy.documentNumber}.`);
+
+      const warehouseId = typeof data.warehouseId === "string" ? data.warehouseId : "";
+      const warehouse = warehouseId ? await c.get("inventoryWarehouses", warehouseId) : undefined;
+      if (warehouse?.status === "inactivo") throw new HttpError(400, "Selecciona una bodega activa.");
+      const { paymentMethod } = data;
+      const clientRuc = String(quote.clientRuc || "");
+      const invoice = await issueSale(c, {
+        clientId: quote.clientId,
+        tipoIdentificacion: clientRuc === "9999999999999" ? "07" : clientRuc.length === 13 ? "04" : "05",
+        documentType: "nota_venta",
+        date: c.today,
+        time: new Date().toLocaleTimeString("es-EC", { timeZone: "America/Guayaquil", hour: "2-digit", minute: "2-digit" }),
+        items: quote.items.map((item: Row) => ({
+          ...item,
+          productId: /^custom-\d+$/.test(item?.productId) ? "" : item?.productId,
+          warehouseId: warehouse?.id || item?.warehouseId,
+        })),
+        paymentMethod,
+        bankAccountId: paymentMethod !== "credito" && typeof data.bankAccountId === "string" ? data.bankAccountId : undefined,
+        creditDueDate: paymentMethod === "credito" ? data.creditDueDate : undefined,
+        sriPaymentCode: paymentMethod === "efectivo" ? "01" : paymentMethod === "tarjeta" ? "19" : "20",
+        warehouseId,
+        warehouseName: warehouse?.name || "",
+        notes,
+      });
+      if (data.expectedTotal !== undefined && cents(data.expectedTotal) !== cents(invoice.total)) {
+        throw new HttpError(409, "El total de la cotización cambió. Vuelve a abrirla antes de convertirla.");
+      }
+      c.put("billingQuotes", {
+        ...quote,
+        status: "facturada",
+        invoicedAt: new Date().toISOString(),
+        invoiceId: invoice.id,
+        invoiceNumber: invoice.documentNumber,
+      });
+      return invoice;
+    }
     case "editSale": {
       const old=await c.get("billingInvoices",data.id),changes=commercialFields(data.updates||{});
       if(old.documentType!=="nota_venta"||old.status==="anulada")throw new HttpError(409,"Documento no editable.");
@@ -906,9 +958,10 @@ async function execute(c:Context, action:CommercialCommand["action"], data:Row):
     case "editPurchase": return editPurchase(c, data);
     case "deletePurchase": return deletePurchase(c, data);
     case "purchase": {
-      const supplier=await c.get("suppliers",data.supplierId), id=randomUUID(), date=checkedDate(data.date), key=digest([supplier.id,data.documentNumber]);
-      const reservation=await c.get("purchaseUniqueness",key,false);
-      if(reservation.id&&!reservation.released || (await c.list("purchaseInvoices","supplierId",supplier.id)).some(row=>row.documentNumber===data.documentNumber)) throw new HttpError(409,"Compra ya registrada.");
+      const documentNumber = typeof data.documentNumber === "string" ? data.documentNumber.trim() : "";
+      if (!documentNumber) throw new HttpError(400, "Indica el número de comprobante.");
+      const supplier = await resolvePurchaseSupplier(c, data), id = randomUUID(), date = checkedDate(data.date);
+      const key = await availablePurchaseNumber(c, supplier.id, documentNumber);
       const calculation=calculateLines((data.items||[]).map((i:Row)=>({...i,unitPrice:i.unitCost}))); let inventory=false;
       for(const item of calculation.items) {
         if(!item.productId) continue;
@@ -917,9 +970,9 @@ async function execute(c:Context, action:CommercialCommand["action"], data:Row):
         const netCost=item.quantity?Number(item.subtotal)/item.quantity:0;
         const cost=(Number(product.stock)*Number(product.baseCost)+Number(item.subtotal))/stock;
         c.put("inventoryProducts",{...product,stock,baseCost:cost,stockByWarehouse:{...product.stockByWarehouse,[wh.id]:current+qty}});
-        c.put("inventoryKardex",{id:randomUUID(),date,productId:product.id,productName:product.name,warehouseId:wh.id,warehouseName:wh.name,type:"PURCHASE_RECEIPT",referenceId:id,referenceDocNumber:data.documentNumber,concept:`Compra ${data.documentNumber}`,entryQuantity:qty,entryUnitCost:netCost,entryTotalCost:item.subtotal,balanceQuantity:current+qty,balanceAverageCost:cost,balanceTotalCost:money(cents((current+qty)*cost))}); inventory=true;
+        c.put("inventoryKardex",{id:randomUUID(),date,productId:product.id,productName:product.name,warehouseId:wh.id,warehouseName:wh.name,type:"PURCHASE_RECEIPT",referenceId:id,referenceDocNumber:documentNumber,concept:`Compra ${documentNumber}`,entryQuantity:qty,entryUnitCost:netCost,entryTotalCost:item.subtotal,balanceQuantity:current+qty,balanceAverageCost:cost,balanceTotalCost:money(cents((current+qty)*cost))}); inventory=true;
       }
-      const invoice={...data,...calculation,id,date,supplierName:supplier.razonSocial,supplierRuc:supplier.ruc,ivaAmount:calculation.ivaTotal,paidAmount:0,balanceRemaining:calculation.total,paymentStatus:"pendiente",inventoryStatus:inventory?"ingresado":"no_aplica"};
+      const invoice={...data,...calculation,id,date,documentNumber,supplierId:supplier.id,supplierName:supplier.razonSocial,supplierRuc:supplier.ruc,status:"registrado",ivaAmount:calculation.ivaTotal,paidAmount:0,balanceRemaining:calculation.total,paymentStatus:"pendiente",inventoryStatus:inventory?"ingresado":"no_aplica"};
       c.put("purchaseInvoices",invoice); c.put("purchaseUniqueness",{id:key,purchaseInvoiceId:id});
       const paid=data.paymentCondition==="contado"?calculation.total:Number(data.paidAmount||0);
       if(paid) await execute(c,"paySupplier",{...data,purchaseInvoiceId:id,amount:paid,date});
@@ -937,7 +990,7 @@ function visibleCommercialResult<T>(user: UserProfile, action: CommercialCommand
   }
   if (action === "createProduct" || action === "editProduct") return visibleServiceData(user, "inventoryProducts", result as Row) as T;
   if (["createBank", "editBank", "adjustBank"].includes(action)) return visibleServiceData(user, "bankAccounts", result as Row) as T;
-  if (["issueSale", "editSale", "recur"].includes(action)) return visibleServiceData(user, "billingInvoices", result as Row) as T;
+  if (["issueSale", "convertQuote", "editSale", "recur"].includes(action)) return visibleServiceData(user, "billingInvoices", result as Row) as T;
   return result;
 }
 
@@ -1075,6 +1128,9 @@ export async function executeCommercial(user:UserProfile, command:CommercialComm
   if (!salesClient) requirePermission(user,permission);
   if (command.action === "createClient" && command.data.service && !canUser(user, "clientes", "canEditClient")) throw new HttpError(403, "No tienes permiso para asignar un servicio al crear el cliente.");
   if (permission === "manage_finance" && !canViewFinancialAmounts(user)) throw new HttpError(403, "No tienes permiso para operar con importes comerciales o financieros.");
+  if (command.action === "convertQuote" && !canConvertBillingQuote(user, "ventas") && !canConvertBillingQuote(user, "facturacion")) {
+    throw new HttpError(403, "No tienes permiso para convertir cotizaciones en notas de venta.");
+  }
   const salesScreen = command.action === "issueSale" ? "nueva_venta"
     : ["editSale", "cancelSale"].includes(command.action) ? "notas_venta"
     : ["recur", "startRun", "processRun", "reconcileRecurringPeriod"].includes(command.action) ? "recurrentes" : undefined;

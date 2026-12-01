@@ -4,8 +4,47 @@ import { canUser } from "../permissions.ts";
 import { digest } from "./operation-log.ts";
 import { HttpError } from "./security.ts";
 
+const purchaseCancelled = (invoice: Row) => ["anulada", "anulado"].includes(invoice.status);
+const purchaseNumberKey = (supplierId: string, documentNumber: string) => digest([supplierId, documentNumber]);
+
 export function assertPurchaseActive(invoice: Row) {
-  if (["anulada", "anulado"].includes(invoice.status)) throw new HttpError(409, "La compra está eliminada y no admite pagos ni ajustes.");
+  if (purchaseCancelled(invoice)) throw new HttpError(409, "La compra está eliminada y no admite pagos ni ajustes.");
+}
+
+export async function resolvePurchaseSupplier(c: Context, data: Row) {
+  const supplierId = typeof data.supplierId === "string" ? data.supplierId.trim() : "";
+  const ruc = typeof data.supplierRuc === "string" ? data.supplierRuc.trim() : "";
+  if (supplierId && !supplierId.startsWith("prov-quick-")) {
+    const supplier = await c.get("suppliers", supplierId, false);
+    if (!supplier.id || supplier.status === "inactivo") throw new HttpError(400, "Selecciona un proveedor activo para continuar.");
+    if (ruc && ruc !== String(supplier.ruc || "").trim()) {
+      throw new HttpError(400, "La identificación ingresada debe coincidir con la del proveedor seleccionado.");
+    }
+    return supplier;
+  }
+  if (!ruc) throw new HttpError(400, "Indica el RUC o cédula del proveedor.");
+  const matches = (await c.list("suppliers", "ruc", ruc)).filter(supplier => supplier.status !== "inactivo");
+  if (matches.length > 1) throw new HttpError(409, "Hay varios proveedores con esa identificación. Selecciona el registro correcto.");
+  if (!matches.length) throw new HttpError(400, "Registra o activa al proveedor en Personas → Proveedores y vuelve a guardar la compra.");
+  return matches[0];
+}
+
+export async function availablePurchaseNumber(c: Context, supplierId: string, documentNumber: string, currentId?: string) {
+  const key = purchaseNumberKey(supplierId, documentNumber);
+  const reservation = await c.get("purchaseUniqueness", key, false);
+  const supplierInvoices = await c.list("purchaseInvoices", "supplierId", supplierId);
+  if (supplierInvoices.some(invoice => invoice.id !== currentId && !purchaseCancelled(invoice)
+    && String(invoice.documentNumber || "").trim() === documentNumber)) {
+    throw new HttpError(409, `La factura ${documentNumber} ya está activa para este proveedor. Revísala en Compras → Facturas.`);
+  }
+  if (reservation.id && !reservation.released && (!currentId || reservation.purchaseInvoiceId !== currentId)) {
+    // Las eliminaciones anteriores no liberaban la reserva. Solo se reutiliza si su dueño está anulado.
+    const previous = supplierInvoices.find(invoice => invoice.id === reservation.purchaseInvoiceId);
+    if (!previous || !purchaseCancelled(previous) || String(previous.documentNumber || "").trim() !== documentNumber) {
+      throw new HttpError(409, `La reserva del comprobante ${documentNumber} requiere conciliación en Compras → Facturas.`);
+    }
+  }
+  return key;
 }
 
 function checkVersion(invoice: Row, data: Row) {
@@ -47,9 +86,7 @@ export async function editPurchase(c: Context, data: Row) {
     if (!/^\d{3}-\d{3}-\d{9}$/.test(documentNumber)) throw new HttpError(400, "Número de comprobante inválido: usa 001-001-000000001.");
     const supplier = await c.get("suppliers", invoice.supplierId);
     if (supplier.status !== "activo" && supplier.id !== old.supplierId) throw new HttpError(400, "Selecciona un proveedor activo.");
-    const key = digest([supplier.id, documentNumber]), reservation = await c.get("purchaseUniqueness", key, false);
-    if (reservation.id && !reservation.released && reservation.purchaseInvoiceId !== old.id) throw new HttpError(409, "Ya existe una compra con ese proveedor y número.");
-    if ((await c.list("purchaseInvoices", "supplierId", supplier.id)).some(row => row.id !== old.id && row.documentNumber === documentNumber)) throw new HttpError(409, "Ya existe una compra con ese proveedor y número.");
+    const key = await availablePurchaseNumber(c, supplier.id, documentNumber, old.id);
     const calculation = calculateLines((invoice.items || []).map((item: Row) => ({ ...item, unitPrice: item.unitCost })));
     for (const item of calculation.items) {
       if (!String(item.name || "").trim()) throw new HttpError(400, "Indica la descripción de cada partida.");
@@ -60,12 +97,12 @@ export async function editPurchase(c: Context, data: Row) {
     }
     invoice = { ...invoice, ...calculation, documentNumber, date, supplierName: supplier.razonSocial, supplierRuc: supplier.ruc,
       ivaAmount: calculation.ivaTotal, balanceRemaining: calculation.total, paymentStatus: "pendiente" };
-    const previousKey = digest([old.supplierId, old.documentNumber]);
+    const previousKey = purchaseNumberKey(old.supplierId, old.documentNumber);
     if (previousKey !== key) {
       const previous = await c.get("purchaseUniqueness", previousKey, false);
       if (previous.purchaseInvoiceId === old.id) c.put("purchaseUniqueness", { ...previous, released: true });
     }
-    c.put("purchaseUniqueness", { ...reservation, id: key, purchaseInvoiceId: old.id, released: false });
+    c.put("purchaseUniqueness", { id: key, purchaseInvoiceId: old.id, released: false });
   }
   c.put("purchaseInvoices", invoice);
   return c.writes.get("purchaseInvoices/" + old.id);
@@ -131,6 +168,8 @@ export async function deletePurchase(c: Context, data: Row) {
     c.put("inventoryKardex", { ...receipt, reversedBy: reversal.id });
   }
   const result = { ...invoice, ...cancellation, status: "anulada", cancelledPaidAmount: money(paid), paidAmount: 0, balanceRemaining: 0 };
+  const reservation = await c.get("purchaseUniqueness", purchaseNumberKey(invoice.supplierId, invoice.documentNumber), false);
+  if (reservation.purchaseInvoiceId === invoice.id) c.put("purchaseUniqueness", { ...reservation, released: true });
   c.put("purchaseInvoices", result);
   return c.writes.get("purchaseInvoices/" + invoice.id);
 }

@@ -6,6 +6,7 @@ import { useSearchParams, useRouter } from "next/navigation";
 import { useApp } from "@/lib/state";
 import { useToast } from "@/lib/toast-context";
 import { canAccessSubmodule, canUser, canViewServicePrices, canViewProductPrices } from "@/lib/permissions";
+import { createSearchMatcher } from "@/lib/search";
 import {
   InventoryProduct,
   Warehouse,
@@ -43,6 +44,12 @@ export type InventoryTab =
   | "transferencias"
   | "bodegas"
   | "ajustes";
+
+function formatInventoryAmount(value: unknown, prefix = "$"): string {
+  const amount = typeof value === "string" && value.trim() ? Number(value) : value ?? 0;
+  if (typeof amount !== "number" || !Number.isFinite(amount)) return prefix ? "—" : "";
+  return prefix + amount.toFixed(2);
+}
 
 export function getKardexBadge(type: KardexMovementType | string) {
   switch (type) {
@@ -188,6 +195,7 @@ export function InventoryManager() {
 
   // Global search input for current view
   const [searchTerm, setSearchTerm] = useState("");
+  const matchesSearch = useMemo(() => createSearchMatcher(searchTerm), [searchTerm]);
 
   // Productos Filters
   const [productWarehouseFilter, setProductWarehouseFilter] = useState("all");
@@ -272,12 +280,6 @@ export function InventoryManager() {
     return inventoryProducts.filter((p) => {
       if (p.type !== "producto") return false;
 
-      const matchesSearch =
-        p.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        p.sku.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (p.barcode && p.barcode.includes(searchTerm)) ||
-        (p.model && p.model.toLowerCase().includes(searchTerm.toLowerCase()));
-
       const matchesCategory =
         productCategoryFilter === "all" || p.categoryId === productCategoryFilter;
 
@@ -292,9 +294,9 @@ export function InventoryManager() {
         matchesWarehouse = whStock > 0;
       }
 
-      return matchesSearch && matchesCategory && matchesStock && matchesWarehouse;
+      return matchesCategory && matchesStock && matchesWarehouse && matchesSearch(p.name, p.sku, p.barcode, p.model);
     });
-  }, [inventoryProducts, searchTerm, productCategoryFilter, productStockFilter, productWarehouseFilter]);
+  }, [inventoryProducts, matchesSearch, productCategoryFilter, productStockFilter, productWarehouseFilter]);
 
   // ==========================================
   // Filtered Services
@@ -303,45 +305,31 @@ export function InventoryManager() {
     return inventoryProducts.filter((p) => {
       if (p.type !== "servicio") return false;
 
-      const matchesSearch =
-        p.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        p.sku.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (p.description && p.description.toLowerCase().includes(searchTerm.toLowerCase()));
-
       const matchesCategory =
         serviceCategoryFilter === "all" || p.categoryId === serviceCategoryFilter;
 
       const matchesStatus =
         serviceStatusFilter === "todos" || p.status === serviceStatusFilter;
 
-      return matchesSearch && matchesCategory && matchesStatus;
+      return matchesCategory && matchesStatus && matchesSearch(p.name, p.sku, p.description);
     });
-  }, [inventoryProducts, searchTerm, serviceCategoryFilter, serviceStatusFilter]);
+  }, [inventoryProducts, matchesSearch, serviceCategoryFilter, serviceStatusFilter]);
 
   // ==========================================
   // Filtered Categories & Brands
   // ==========================================
   const filteredCategories = useMemo(() => {
     return inventoryCategories.filter((c) => {
-      const matchesSearch =
-        c.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (c.description && c.description.toLowerCase().includes(searchTerm.toLowerCase()));
-
       const matchesType =
         categoryTypeFilter === "all" || c.itemType === categoryTypeFilter;
 
-      return matchesSearch && matchesType;
+      return matchesType && matchesSearch(c.name, c.description);
     });
-  }, [inventoryCategories, searchTerm, categoryTypeFilter]);
+  }, [inventoryCategories, matchesSearch, categoryTypeFilter]);
 
   const filteredBrands = useMemo(() => {
-    return inventoryBrands.filter((b) => {
-      return (
-        b.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (b.originCountry && b.originCountry.toLowerCase().includes(searchTerm.toLowerCase()))
-      );
-    });
-  }, [inventoryBrands, searchTerm]);
+    return inventoryBrands.filter((b) => matchesSearch(b.name, b.originCountry));
+  }, [inventoryBrands, matchesSearch]);
 
   // ==========================================
   // Filtered Kardex
@@ -349,21 +337,16 @@ export function InventoryManager() {
   const filteredKardex = useMemo(() => {
     return inventoryKardex
       .filter((k) => {
-        const matchesSearch =
-          k.productName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-          k.concept.toLowerCase().includes(searchTerm.toLowerCase()) ||
-          (k.referenceDocNumber && k.referenceDocNumber.toLowerCase().includes(searchTerm.toLowerCase()));
-
         const matchesProduct =
           kardexProductFilter === "all" || k.productId === kardexProductFilter;
 
         const matchesWarehouse =
           kardexWarehouseFilter === "all" || k.warehouseId === kardexWarehouseFilter;
 
-        return matchesSearch && matchesProduct && matchesWarehouse;
+        return matchesProduct && matchesWarehouse && matchesSearch(k.productName, k.concept, k.referenceDocNumber);
       })
       .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-  }, [inventoryKardex, searchTerm, kardexProductFilter, kardexWarehouseFilter]);
+  }, [inventoryKardex, matchesSearch, kardexProductFilter, kardexWarehouseFilter]);
 
   const kardexSummary = useMemo(() => {
     let totalInQty = 0;
@@ -396,50 +379,32 @@ export function InventoryManager() {
   // ==========================================
   const filteredTransfers = useMemo(() => {
     return inventoryTransfers.filter((t) => {
-      const matchesSearch =
-        t.transferNumber.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        t.productName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        t.reason.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        t.responsibleUser.toLowerCase().includes(searchTerm.toLowerCase());
-
       const matchesWarehouse =
         transferWarehouseFilter === "all" ||
         t.originWarehouseId === transferWarehouseFilter ||
         t.destWarehouseId === transferWarehouseFilter;
 
-      return matchesSearch && matchesWarehouse;
+      return matchesWarehouse && matchesSearch(t.transferNumber, t.productName, t.reason, t.responsibleUser);
     });
-  }, [inventoryTransfers, searchTerm, transferWarehouseFilter]);
+  }, [inventoryTransfers, matchesSearch, transferWarehouseFilter]);
 
   // ==========================================
   // Filtered Warehouses
   // ==========================================
   const filteredWarehouses = useMemo(() => {
     return inventoryWarehouses.filter((w) => {
-      const matchesSearch =
-        w.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        w.code.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (w.responsibleName && w.responsibleName.toLowerCase().includes(searchTerm.toLowerCase())) ||
-        (w.city && w.city.toLowerCase().includes(searchTerm.toLowerCase()));
-
       const matchesStatus =
         warehouseStatusFilter === "todos" || w.status === warehouseStatusFilter;
 
-      return matchesSearch && matchesStatus;
+      return matchesStatus && matchesSearch(w.name, w.code, w.responsibleName, w.city);
     });
-  }, [inventoryWarehouses, searchTerm, warehouseStatusFilter]);
+  }, [inventoryWarehouses, matchesSearch, warehouseStatusFilter]);
 
   // ==========================================
   // Filtered Adjustments
   // ==========================================
   const filteredAdjustments = useMemo(() => {
     return inventoryAdjustments.filter((a) => {
-      const matchesSearch =
-        a.adjustmentNumber.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        a.concept.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        a.responsibleUser.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        a.items.some((it) => it.productName.toLowerCase().includes(searchTerm.toLowerCase()));
-
       const matchesWarehouse =
         adjustmentWarehouseFilter === "all" || a.warehouseId === adjustmentWarehouseFilter;
 
@@ -448,9 +413,11 @@ export function InventoryManager() {
         (adjustmentTypeFilter === "ingreso" && a.type.includes("ingreso")) ||
         (adjustmentTypeFilter === "egreso" && !a.type.includes("ingreso"));
 
-      return matchesSearch && matchesWarehouse && matchesType;
+      return matchesWarehouse && matchesType && matchesSearch(
+        a.adjustmentNumber, a.concept, a.responsibleUser, ...(a.items ?? []).map((item) => item.productName),
+      );
     });
-  }, [inventoryAdjustments, searchTerm, adjustmentWarehouseFilter, adjustmentTypeFilter]);
+  }, [inventoryAdjustments, matchesSearch, adjustmentWarehouseFilter, adjustmentTypeFilter]);
 
   // Quick Action Handlers
   const handleOpenKardexForProduct = (prodId: string) => {
@@ -558,9 +525,9 @@ export function InventoryManager() {
         `"${p.categoryName || ""}"`,
         p.stock,
         `"${p.unit}"`,
-        canViewCosts ? (p.baseCost ?? 0).toFixed(2) : "",
-        showProductPrices ? (p.salePrice ?? 0).toFixed(2) : "",
-        showProductPrices ? (p.salePriceConIva ?? 0).toFixed(2) : "",
+        canViewCosts ? formatInventoryAmount(p.baseCost, "") : "",
+        showProductPrices ? formatInventoryAmount(p.salePrice, "") : "",
+        showProductPrices ? formatInventoryAmount(p.salePriceConIva, "") : "",
       ]);
 
       const csvContent = "data:text/csv;charset=utf-8," + [headers.join(","), ...rows.map((e) => e.join(","))].join("\n");
@@ -880,13 +847,13 @@ export function InventoryManager() {
                             )}
                           </td>
                           <td className="py-3 px-4 text-right font-medium text-[#434655]">
-                            {canViewCosts ? `$${p.baseCost.toFixed(2)}` : "—"}
+                            {canViewCosts ? formatInventoryAmount(p.baseCost) : "—"}
                           </td>
                           <td className="py-3 px-4 text-right font-bold text-[#0b1c30]">
-                            {showProductPrices ? `$${(p.salePrice ?? 0).toFixed(2)}` : "—"}
+                            {showProductPrices ? formatInventoryAmount(p.salePrice) : "—"}
                           </td>
                           <td className="py-3 px-4 text-right font-bold text-emerald-700">
-                            {showProductPrices ? `$${(p.salePriceConIva ?? 0).toFixed(2)}` : "—"}
+                            {showProductPrices ? formatInventoryAmount(p.salePriceConIva) : "—"}
                           </td>
                           <td className="py-3 px-4 text-center">
                             <Badge
@@ -1043,9 +1010,9 @@ export function InventoryManager() {
                           </Badge>
                         </td>
                         <td className="py-3 px-4 text-center capitalize font-medium text-[#434655]">{s.unit}</td>
-                        {showServicePrices && canViewCosts && <td className="py-3 px-4 text-right font-medium text-[#434655]">${(s.baseCost ?? 0).toFixed(2)}</td>}
-                        {showServicePrices && <td className="py-3 px-4 text-right font-bold text-[#0b1c30]">${(s.salePrice ?? 0).toFixed(2)}</td>}
-                        {showServicePrices && <td className="py-3 px-4 text-right font-bold text-emerald-700">${(s.salePriceConIva ?? 0).toFixed(2)}</td>}
+                        {showServicePrices && canViewCosts && <td className="py-3 px-4 text-right font-medium text-[#434655]">{formatInventoryAmount(s.baseCost)}</td>}
+                        {showServicePrices && <td className="py-3 px-4 text-right font-bold text-[#0b1c30]">{formatInventoryAmount(s.salePrice)}</td>}
+                        {showServicePrices && <td className="py-3 px-4 text-right font-bold text-emerald-700">{formatInventoryAmount(s.salePriceConIva)}</td>}
                         <td className="py-3 px-4 text-center">
                           <Badge
                             className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${

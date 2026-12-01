@@ -485,6 +485,11 @@ export function canAccessSubmodule(
   return false;
 }
 
+export function canConvertBillingQuote(user: UserProfile | undefined | null, module: "ventas" | "facturacion"): boolean {
+  return canAccessSubmodule(user, module, "cotizaciones") && canUser(user, module, "canApproveQuotes")
+    && canAccessSubmodule(user, "ventas", "nueva_venta") && canUser(user, "ventas", "canCreateInvoice");
+}
+
 export const routePermissions: Record<string, keyof UserModulePermissions> = {
   "/": "dashboard",
   "/abonados": "abonados",

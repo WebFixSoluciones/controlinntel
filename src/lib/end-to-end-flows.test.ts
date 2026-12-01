@@ -942,8 +942,8 @@ test("Flujo E2E 15: Auditoría Integral de Facturación SRI (5 Comprobantes Ofic
     "SalesManager debe renderizar NewSaleView con initialDocType='nota_venta' en el submódulo nueva_venta"
   );
   assert.ok(
-    salesManagerContent.includes("convertQuoteToInvoice"),
-    "SalesManager debe permitir convertir cotizaciones directamente a Nota de Venta o Factura SRI"
+    salesManagerContent.includes("<QuoteConversionModal") && billingManagerContent.includes("<QuoteConversionModal"),
+    "Ventas y Facturación deben usar el mismo flujo de conversión a nota de venta"
   );
   const quoteList = salesManagerContent.split("const filteredQuotes =")[1]?.split("// Totals")[0] ?? "";
   assert.match(quoteList, /\.sort\(/, "Ventas debe ordenar las cotizaciones después de aplicar los filtros");

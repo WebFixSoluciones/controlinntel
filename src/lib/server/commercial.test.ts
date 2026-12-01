@@ -24,6 +24,63 @@ const initial=()=>({clients:[{id:"a",businessName:"PRUEBA CLIENTE",identificatio
 const run=(db:Database,action:CommercialCommand["action"],data:Record<string,any>,operationId=randomUUID())=>executeCommercial(user,{action,data,operationId},db as unknown as Firestore);
 const sale=(clientId="a",extra={})=>({clientId,documentType:"nota_venta",status:"registrado",date:"2026-10-01",items:[{id:"line",productId:"srv",name:"Servicio QA",quantity:1,unitPrice:100,ivaRate:15,discount:0}],paymentMethod:"credito",...extra});
 
+test("Convertir una cotización registra una sola vez el cobro, el inventario y el vínculo con la nota", async () => {
+  const router = { id: "router", name: "Router QA", type: "producto", salePrice: 100, ivaRate: 15, baseCost: 50,
+    stock: 3, stockByWarehouse: { bodega: 3 }, tracksStock: true, status: "activo" };
+  const quote = { id: "quote-a", quoteNumber: "COT-2026-0001", clientId: "a", status: "aprobada", total: 115,
+    items: [{ ...sale().items[0], productId: router.id, name: router.name }] };
+  const db = new Database({ ...initial(), billingQuotes: [quote], inventoryProducts: [router],
+    inventoryWarehouses: [{ id: "bodega", name: "Bodega QA", status: "activo" }] });
+  const data = { quoteId: quote.id, paymentMethod: "transferencia", bankAccountId: "bank", warehouseId: "bodega", expectedTotal: 115 };
+  const operationId = randomUUID();
+
+  const invoice = await run(db, "convertQuote", data, operationId);
+  assert.equal(invoice.documentType, "nota_venta");
+  assert.equal(invoice.total, 115);
+  assert.equal(db.row("billingQuotes", quote.id).status, "facturada");
+  assert.equal(db.row("billingQuotes", quote.id).invoiceId, invoice.id);
+  assert.equal(db.row("billingQuotes", quote.id).invoiceNumber, invoice.documentNumber);
+  assert.equal(db.row("bankAccounts", "bank").currentBalance, 1115);
+  assert.equal(db.row("monthlyCharges", `chg-inv-${invoice.id}`).balanceRemaining, 0);
+  assert.equal((await run(db, "convertQuote", data, operationId)).id, invoice.id);
+  await assert.rejects(run(db, "convertQuote", data), /ya fue convertida/);
+  assert.equal(db.row("inventoryProducts", router.id).stockByWarehouse.bodega, 2);
+  assert.equal(db.list("inventoryKardex")[0].referenceId, invoice.id);
+  assert.equal(db.list("inventoryKardex").length, 1);
+  assert.equal(db.list("billingInvoices").length, 1);
+  assert.equal(db.list("financialMovements").length, 1);
+});
+
+test("Una cotización a crédito crea cartera y la conversión fallida conserva la cotización", async () => {
+  const quote = { id: "quote-a", quoteNumber: "COT-2026-0001", clientId: "a", status: "aprobada", total: 115,
+    items: [{ ...sale().items[0], name: "Servicio a medida", productId: "custom-1780358400000" }] };
+  const db = new Database({ ...initial(), billingQuotes: [quote] });
+
+  await assert.rejects(run(db, "convertQuote", { quoteId: quote.id, paymentMethod: "transferencia" }), /cuenta de recepción/);
+  assert.equal(db.row("billingQuotes", quote.id).status, "aprobada");
+  assert.equal(db.list("billingInvoices").length, 0);
+  assert.equal(db.list("documentNumbers").length, 0);
+  assert.equal(db.list("monthlyCharges").length, 0);
+
+  const creditDueDate = "2099-12-31";
+  const invoice = await run(db, "convertQuote", { quoteId: quote.id, paymentMethod: "credito", creditDueDate });
+  const charge = db.row("monthlyCharges", `chg-inv-${invoice.id}`);
+  assert.equal(charge.balanceRemaining, 115);
+  assert.equal(charge.maxPaymentDate, creditDueDate);
+  assert.equal(invoice.items[0].name, "Servicio a medida");
+  assert.equal(db.list("financialMovements").length, 0);
+});
+
+test("La conversión detecta una nota antigua emitida sin actualizar su cotización", async () => {
+  const quote = { id: "quote-a", quoteNumber: "COT-2026-0001", clientId: "a", status: "aprobada", items: sale().items };
+  const db = new Database({ ...initial(), billingQuotes: [quote] });
+  const oldInvoice = await run(db, "issueSale", sale("a", { notes: "Nota de Venta desde Cotización COT-2026-0001. " }));
+
+  await assert.rejects(run(db, "convertQuote", { quoteId: quote.id, paymentMethod: "credito" }),
+    error => error instanceof Error && error.message.includes(oldInvoice.documentNumber));
+  assert.equal(db.list("billingInvoices").length, 1);
+});
+
 test("La venta mixta lleva la fecha real de transferencia a cartera, banco y reporte de pagos", async () => {
   const db = new Database(initial());
   const invoice = await run(db, "issueSale", sale("a", {

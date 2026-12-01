@@ -10,12 +10,68 @@ import { resolveAssignedRole } from "../role-access.ts";
 import { save } from "./operations.ts";
 import { companyPeriodReport } from "../company-reporting.ts";
 import { reconcileCommercial } from "../reconciliation.ts";
+import { digest } from "./operation-log.ts";
 
 const owner: UserProfile = { uid: "qa", email: "qa@example.test", displayName: "QA", role: "superadmin", status: "activo", permissions: ["all"] };
 const fixture = () => new Database({ suppliers: [{ id: "s", razonSocial: "Proveedor", ruc: "1191796900001", status: "activo" }], bankAccounts: [{ id: "bank", bankName: "QA", currentBalance: 2000, status: "activa" }], inventoryProducts: [{ id: "p", name: "Equipo", type: "producto", tracksStock: true, stock: 10, baseCost: 10, stockByWarehouse: { wh: 10 } }], inventoryWarehouses: [{ id: "wh", name: "Central" }] });
 const command = (db: Database, action: string, data: any, operationId = randomUUID(), user = owner) => executeCommercial(user, { action, data, operationId } as CommercialCommand, db as unknown as Firestore);
 const create = (db: Database, extra = {}) => command(db, "purchase", { supplierId: "s", documentNumber: "001-001-000000161", date: "2026-08-28", paymentCondition: "credito", items: [{ id: "line", name: "Servicio", quantity: 1, unitCost: 960, discount: 0, ivaRate: 15 }], ...extra });
 const correction = (invoice: any, extra = {}) => ({ id: invoice.id, expectedVersion: invoice.version, ...extra });
+
+test("compra: reingresar el mismo comprobante conserva el XML anterior y registra una sola compra activa, con un solo pago y recepción vigentes", async () => {
+  const db = fixture();
+  const input = { paymentCondition: "contado", bankAccountId: "bank", xmlContent: "<factura>original</factura>", claveAcceso: "1".repeat(49),
+    items: [{ id: "line", productId: "p", warehouseId: "wh", name: "Equipo", quantity: 2, unitCost: 20, ivaRate: 15 }] };
+  const invoice = await create(db, input);
+  await command(db, "deletePurchase", correction(invoice, { reason: "Volver a registrar" }));
+  const key = digest([invoice.supplierId, invoice.documentNumber]);
+  const cancelled = structuredClone(db.row("purchaseInvoices", invoice.id));
+  const results = await Promise.allSettled([create(db, input), create(db, input)]);
+  assert.equal(results.filter(result => result.status === "fulfilled").length, 1);
+  assert.ok(results.some(result => result.status === "rejected" && result.reason.status === 409));
+  assert.deepEqual(db.row("purchaseInvoices", invoice.id), cancelled);
+  assert.equal(cancelled.xmlContent, input.xmlContent);
+  const active = db.list("purchaseInvoices").filter(row => row.status !== "anulada");
+  assert.equal(active.length, 1);
+  assert.equal(db.row("purchaseUniqueness", key).purchaseInvoiceId, active[0].id);
+  assert.equal(db.row("bankAccounts", "bank").currentBalance, 1954);
+  assert.equal(db.row("inventoryProducts", "p").stock, 12);
+  assert.equal(db.list("supplierPayments").filter(row => row.status !== "anulado").length, 1);
+  assert.equal(db.list("inventoryKardex").filter(row => row.type === "PURCHASE_RECEIPT" && !row.reversedBy).length, 1);
+});
+
+test("compra: una reserva previa aún activa se reutiliza si pertenece a un comprobante eliminado", async () => {
+  const db = fixture(), prior = await create(db);
+  const key = digest([prior.supplierId, prior.documentNumber]);
+  await command(db, "deletePurchase", correction(prior, { reason: "Eliminar versión anterior" }));
+  db.row("purchaseUniqueness", key).released = false;
+  const replacement = await create(db);
+  assert.notEqual(replacement.id, prior.id);
+  assert.equal(db.row("purchaseUniqueness", key).purchaseInvoiceId, replacement.id);
+  assert.equal(db.row("purchaseInvoices", prior.id).status, "anulada");
+});
+
+test("compra: una edición libera su numeración actual y acepta otra cuyo único registro quedó eliminado", async () => {
+  const db = fixture();
+  const invoice = await create(db);
+  const documentNumber = "001-001-000000162";
+  const prior = await create(db, { documentNumber });
+  await command(db, "deletePurchase", correction(prior, { reason: "Eliminar ingreso errado" }));
+  const updated = await command(db, "editPurchase", correction(invoice, { updates: { documentNumber } }));
+  assert.equal(updated.documentNumber, documentNumber);
+  assert.equal(db.row("purchaseInvoices", prior.id).status, "anulada");
+  assert.equal(db.row("purchaseUniqueness", digest([invoice.supplierId, invoice.documentNumber])).released, true);
+});
+
+test("compra: un XML sin proveedor seleccionado se asocia por identificación y exige registrar uno nuevo si no existe", async () => {
+  const db = fixture();
+  const invoice = await create(db, { supplierId: "prov-quick-123", supplierRuc: "1191796900001" });
+  assert.equal(invoice.supplierId, "s");
+  const before = structuredClone([...db.rows]);
+  await assert.rejects(create(db, { supplierId: "", supplierRuc: "1790010000001" }), /Personas.*Proveedores/);
+  await assert.rejects(create(db, { supplierId: "s", supplierRuc: "1790010000001" }), /identificación.*proveedor/i);
+  assert.deepEqual([...db.rows], before);
+});
 
 test("compra: edita una factura manual sin movimientos y recalcula deuda e impuestos", async () => {
   const db = fixture(), invoice = await create(db);

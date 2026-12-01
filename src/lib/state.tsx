@@ -361,9 +361,13 @@ interface AppContextType {
   deleteBillingQuote: (id: string) => Promise<void>;
   convertQuoteToInvoice: (
     quoteId: string,
-    warehouseId: string,
-    paymentMethod?: SriInvoice["paymentMethod"],
-    documentType?: "factura" | "nota_venta"
+    options: {
+      paymentMethod: SriInvoice["paymentMethod"];
+      warehouseId?: string;
+      bankAccountId?: string;
+      creditDueDate?: string;
+      expectedTotal: number;
+    }
   ) => Promise<SriInvoice>;
   convertSaleToSriInvoice: (
     saleId: string,
@@ -1841,60 +1845,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const convertQuoteToInvoice = async (
     quoteId: string,
-    warehouseId: string,
-    paymentMethod: SriInvoice["paymentMethod"] = "transferencia",
-    documentType: "factura" | "nota_venta" = "nota_venta"
-  ): Promise<SriInvoice> => {
-    const quote = billingQuotes.find((q) => q.id === quoteId);
-    if (!quote) throw new Error("Cotización no encontrada.");
-
-    const wh = inventoryWarehouses.find((w) => w.id === warehouseId) || inventoryWarehouses[0];
-
-    const invoice = await createInvoice({
-      documentType,
-      date: getEcuadorDate(),
-      time: new Date().toLocaleTimeString("es-EC", { hour: "2-digit", minute: "2-digit" }),
-      clientId: quote.clientId,
-      clientName: quote.clientName,
-      clientRuc: quote.clientRuc,
-      clientEmail: quote.clientEmail,
-      clientPhone: quote.clientPhone,
-      clientAddress: quote.clientAddress || "Ecuador",
-      tipoIdentificacion: quote.clientRuc.length === 13 ? "04" : quote.clientRuc === "9999999999999" ? "07" : "05",
-      items: quote.items.map((it) => ({
-        ...it,
-        warehouseId: warehouseId || it.warehouseId,
-      })),
-      subtotal15: quote.subtotal15,
-      subtotal0: quote.subtotal0,
-      subtotalNoObjeto: 0,
-      subtotalExento: 0,
-      discountTotal: quote.discountTotal,
-      ivaTotal: quote.ivaTotal,
-      total: quote.total,
-      paymentMethod,
-      sriPaymentCode: paymentMethod === "efectivo" ? "01" : paymentMethod === "tarjeta" ? "19" : "20",
-      status: documentType === "nota_venta" ? "registrado" : "autorizada",
-      sriStatus: documentType === "nota_venta" ? "pendiente" : "facturada",
-      authorizationDate: new Date().toISOString(),
-      warehouseId: wh ? wh.id : warehouseId,
-      warehouseName: wh ? wh.name : "Bodega Central",
-      notes: `${documentType === "nota_venta" ? "Nota de Venta" : "Facturado"} desde Cotización ${quote.quoteNumber}. ${quote.notes || ""}`,
-    });
-
-    const updatedQuote: ClientQuote = {
-      ...quote,
-      status: "facturada",
-      invoicedAt: new Date().toISOString(),
-      invoiceId: invoice.id,
-      invoiceNumber: invoice.documentNumber,
-    };
-
-    await syncToFirestore("billingQuotes", updatedQuote.id, updatedQuote);
-    setBillingQuotes((prev) => prev.map((q) => (q.id === quoteId ? updatedQuote : q)));
-
-    return invoice;
-  };
+    options: Parameters<AppContextType["convertQuoteToInvoice"]>[1]
+  ): Promise<SriInvoice> => runCommercial<SriInvoice>("convertQuote", { quoteId, ...options });
 
   const runFiscal = async <T,>(request: SriSubmission): Promise<T> => {
     const operation = request.kind === "factura" || request.kind === "consultar" || request.correctionId

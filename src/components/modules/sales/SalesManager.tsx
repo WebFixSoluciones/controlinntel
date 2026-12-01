@@ -7,12 +7,13 @@ import { ActionIconButton } from "@/components/ui/ActionIconButton";
 
 import React, { useState, useMemo, useEffect } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
-import { canAccessSubmodule, canUser } from "@/lib/permissions";
+import { canAccessSubmodule, canConvertBillingQuote, canUser } from "@/lib/permissions";
 import { useApp } from "@/lib/state";
 import { activeCommercialDocuments, compareDocumentsDescending } from "@/lib/sales-policy";
 import { summarizeReceivables } from "@/lib/financial-summary";
 import { findSaleFiscalInvoice, isFiscalAuthorized } from "@/lib/sri-service";
 import { useToast } from "@/lib/toast-context";
+import { safeNumber } from "@/lib/print-service";
 import { SriInvoice, ClientQuote } from "@/types";
 import { NewSaleView } from "../billing/NewSaleView";
 import { NewSaleModal } from "../billing/NewSaleModal";
@@ -21,6 +22,7 @@ import { ConvertToSriInvoiceModal } from "./ConvertToSriInvoiceModal";
 import { RidePreviewModal } from "../billing/RidePreviewModal";
 import { BillingQuoteModal } from "../billing/BillingQuoteModal";
 import { QuotePreviewModal } from "../billing/QuotePreviewModal";
+import { QuoteConversionModal } from "../billing/QuoteConversionModal";
 import { RecurringBillingView } from "../billing/RecurringBillingView";
 import {
   ArrowDown,
@@ -31,7 +33,6 @@ import {
   FileCheck2,
   CheckCircle2,
   Clock,
-  Check,
   Calendar,
   X,
 } from "lucide-react";
@@ -51,8 +52,6 @@ export function SalesManager() {
     sriCompanyConfig,
     deleteInvoice,
     deleteBillingQuote,
-    convertQuoteToInvoice,
-    inventoryWarehouses,
   } = useApp();
   const { showConfirm, showSuccess, showError } = useToast();
 
@@ -117,11 +116,7 @@ export function SalesManager() {
   const [quoteToEdit, setQuoteToEdit] = useState<ClientQuote | null>(null);
   const [quoteToPreview, setQuoteToPreview] = useState<ClientQuote | null>(null);
   const [quoteToConvert, setQuoteToConvert] = useState<ClientQuote | null>(null);
-  const [convertDocType, setConvertDocType] = useState<"nota_venta" | "factura">("nota_venta");
-  const [convertWarehouseId, setConvertWarehouseId] = useState(
-    inventoryWarehouses[0]?.id || "wh-central"
-  );
-  const [isConvertingQuote, setIsConvertingQuote] = useState(false);
+  const canConvertQuote = canConvertBillingQuote(currentUser, "ventas");
 
   // Commercial sales (Notas de Venta)
   const salesList = useMemo(() => {
@@ -193,32 +188,6 @@ export function SalesManager() {
       },
       "Eliminar Comprobante"
     );
-  };
-
-  const handleConfirmConvertQuote = async () => {
-    if (!quoteToConvert) return;
-    setIsConvertingQuote(true);
-    try {
-      const createdDoc = await convertQuoteToInvoice(
-        quoteToConvert.id,
-        convertWarehouseId,
-        "transferencia",
-        convertDocType
-      );
-      showSuccess(
-        convertDocType === "nota_venta" ? "Nota de Venta Emitida" : "Factura SRI Emitida",
-        `Cotización ${quoteToConvert.quoteNumber} convertida en ${
-          convertDocType === "nota_venta" ? "Nota de Venta" : "Factura SRI"
-        } ${createdDoc.documentNumber}.`
-      );
-      setQuoteToConvert(null);
-      setRideSale(createdDoc);
-      setIsRideOpen(true);
-    } catch (err: any) {
-      showError("Error de Conversión", err?.message || "No se pudo convertir la cotización.");
-    } finally {
-      setIsConvertingQuote(false);
-    }
   };
 
   if (!canAccessSubmodule(currentUser, "ventas", activeTab)) return <p role="alert" className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-600">No tienes permiso para acceder a esta pantalla de Ventas.</p>;
@@ -535,7 +504,7 @@ export function SalesManager() {
                         <div className="text-xs font-mono text-[#737686]">RUC: {q.clientRuc}</div>
                       </td>
                       <td className="ui-emphasis py-3 px-4 text-right font-mono font-bold text-[#0b1c30]">
-                        ${q.total.toFixed(2)}
+                        ${safeNumber(q.total)}
                       </td>
                       <td className="py-3 px-4 text-center">
                         <Badge
@@ -552,12 +521,9 @@ export function SalesManager() {
                       </td>
                       <td className="py-3 px-4 text-right whitespace-nowrap">
                         <div className="ui-table-actions">
-                          {q.status !== "facturada" && canUser(currentUser, "ventas", "canApproveQuotes") && canAccessSubmodule(currentUser, "ventas", "nueva_venta") ? (
+                          {q.status !== "facturada" && canConvertQuote ? (
                             <button
-                              onClick={() => {
-                                setConvertDocType("nota_venta");
-                                setQuoteToConvert(q);
-                              }}
+                              onClick={() => setQuoteToConvert(q)}
                               className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-[#004ac6] text-[#004ac6] hover:text-white font-bold text-xs transition cursor-pointer"
                               title="Convertir a Nota de Venta Comercial"
                             >
@@ -616,67 +582,14 @@ export function SalesManager() {
         />
       )}
 
-      {/* Modal: Convertir Cotización a Nota de Venta */}
       {quoteToConvert && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-3">
-          <div className="w-full max-w-md bg-white rounded-xl shadow-2xl border border-[#e2e8f0] p-6 space-y-4">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-lg bg-blue-50 text-[#004ac6] flex items-center justify-center">
-                <CheckCircle2 className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="text-base font-bold text-[#0b1c30]">
-                  Convertir a Nota de Venta
-                </h3>
-                <p className="ui-emphasis text-xs text-[#737686]">
-                  Cotización {quoteToConvert.quoteNumber} • {quoteToConvert.clientName} (${quoteToConvert.total.toFixed(2)})
-                </p>
-              </div>
-            </div>
-
-            <p className="text-xs text-[#475569] leading-relaxed">
-              Se generará la <strong>Nota de Venta Comercial</strong> descontando el inventario de la bodega seleccionada y registrando el ingreso en finanzas. Posteriormente podrás pasar la Nota de Venta a Factura Electrónica SRI.
-            </p>
-
-            <div className="space-y-3 text-xs">
-              <div>
-                <label className="block font-bold text-[#0b1c30] mb-1">
-                  Bodega de Despacho de Mercadería:
-                </label>
-                <select
-                  value={convertWarehouseId}
-                  onChange={(e) => setConvertWarehouseId(e.target.value)}
-                  className="w-full text-xs font-semibold rounded-lg border border-[#e2e8f0] p-2.5 bg-[#f8f9ff] text-[#0b1c30] focus:outline-hidden focus:border-[#004ac6]"
-                >
-                  {inventoryWarehouses.map((w) => (
-                    <option key={w.id} value={w.id}>
-                      {w.name} ({w.code})
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div className="pt-3 border-t border-[#e2e8f0] flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setQuoteToConvert(null)}
-                className="px-4 py-2 rounded-lg text-xs font-semibold text-[#475569] hover:bg-slate-100 cursor-pointer"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmConvertQuote}
-                disabled={isConvertingQuote}
-                className="px-5 py-2 rounded-lg bg-[#004ac6] hover:bg-[#003da6] text-white text-xs font-bold shadow-xs flex items-center gap-2 cursor-pointer"
-              >
-                <Check className="w-4 h-4" />
-                <span>{isConvertingQuote ? "Procesando..." : "Confirmar y Emitir"}</span>
-              </button>
-            </div>
-          </div>
-        </div>
+        <QuoteConversionModal key={quoteToConvert.id} quote={quoteToConvert} onClose={() => setQuoteToConvert(null)}
+          onSuccess={invoice => {
+            showSuccess("Nota de Venta Emitida", `Cotización ${quoteToConvert.quoteNumber} convertida en la nota ${invoice.documentNumber}.`);
+            setQuoteToConvert(null);
+            setRideSale(invoice);
+            setIsRideOpen(true);
+          }} />
       )}
 
       {/* Modals */}
@@ -742,11 +655,10 @@ export function SalesManager() {
         quote={quoteToPreview}
         onClose={() => setQuoteToPreview(null)}
         companyConfig={sriCompanyConfig}
-        onConvertToInvoice={(q) => {
+        onConvertToInvoice={canConvertQuote ? (q) => {
           setQuoteToPreview(null);
-          setConvertDocType("nota_venta");
           setQuoteToConvert(q);
-        }}
+        } : undefined}
       />
     </div>
   );

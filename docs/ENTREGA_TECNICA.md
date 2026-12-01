@@ -24,7 +24,11 @@ Los listados comerciales, fiscales y financieros permiten mostrar 10, 20 o 30 fi
 
 En los listados de comprobantes, el orden inicial es numérico de mayor a menor por serie y secuencial. Los gastos, anticipos, pagos recibidos y movimientos aparecen del más reciente al más antiguo. Los archivos de **Reportes → Ventas** y **Reportes → Compras** usan el mismo orden que la tabla.
 
+Para volver a registrar una compra eliminada, confirma su estado en **Compras → Facturas → Eliminadas**. Abre **Nueva Compra** e importa el XML con su numeración original. Verifica el proveedor, la condición de pago y las partidas antes de guardar. El historial conserva la versión eliminada y el sistema admite una sola compra activa con el mismo proveedor y número. Si el proveedor aún no está registrado, créalo desde **Personas → Proveedores**.
+
 Al crear una cotización, busca el cliente por razón social, nombre comercial, RUC o cédula y selecciónalo en el resultado. En los listados de ventas, compras, facturación y finanzas, las búsquedas aceptan palabras parciales sin tildes e identificadores con o sin separadores.
+
+En **Ventas → Cotizaciones → Pasar a Nota de Venta**, indica la forma de pago. Si el pago ya se recibió, selecciona la cuenta de destino. Si queda pendiente, usa **Crédito**. El sistema registra la nota y vincula la cotización en la misma operación.
 
 ## Registro de pagos y cruce bancario
 

@@ -8,6 +8,7 @@ import React, { useState } from "react";
 import { useApp } from "@/lib/state";
 import { useToast } from "@/lib/toast-context";
 import { parseSupplierSriXml } from "@/lib/purchases-service";
+import { normalizeSearchText } from "@/lib/search";
 import { UploadCloud, FileText, Plus, CheckCircle2, Building2, Boxes, CreditCard, Save, FileUp } from "lucide-react";
 import { PurchaseItem, PurchasePaymentCondition } from "@/types";
 import { Badge } from "@/components/ui/Badge";
@@ -92,16 +93,17 @@ export function NewPurchaseView({ onBack, onSuccess }: NewPurchaseViewProps) {
       return;
     }
 
-    setXmlFileName(file.name);
     try {
       const text = await file.text();
-      setXmlContent(text);
 
       const parsed = parseSupplierSriXml(text);
       if (!parsed.isValid) {
         showError("XML Inválido", parsed.error || "No se pudo leer la estructura del comprobante.");
         return;
       }
+
+      setXmlFileName(file.name);
+      setXmlContent(text);
 
       setSupplierRuc(parsed.supplierRuc);
       setSupplierName(parsed.supplierRazonSocial);
@@ -110,23 +112,17 @@ export function NewPurchaseView({ onBack, onSuccess }: NewPurchaseViewProps) {
       if (parsed.date) setPurchaseDate(parsed.date);
 
       // Check if supplier already exists
-      const existingSup = suppliers.find(
-        (s) =>
-          s.ruc === parsed.supplierRuc ||
-          s.razonSocial.toLowerCase() === parsed.supplierRazonSocial.toLowerCase()
-      );
-      if (existingSup) {
-        setSupplierId(existingSup.id);
-      }
+      const matchingSuppliers = suppliers.filter(s => s.status !== "inactivo" && String(s.ruc || "").trim() === parsed.supplierRuc);
+      setSupplierId(matchingSuppliers.length === 1 ? matchingSuppliers[0].id : "");
 
       // Map items and auto-match with inventoryProducts
       const mappedItems: PurchaseItem[] = parsed.items.map((it, idx) => {
-        const matchedProd = inventoryProducts.find(
-          (p) =>
-            p.sku.toLowerCase() === it.sku.toLowerCase() ||
-            p.name.toLowerCase().includes(it.name.toLowerCase()) ||
-            it.name.toLowerCase().includes(p.name.toLowerCase())
-        );
+        const sku = normalizeSearchText(it.sku), name = normalizeSearchText(it.name);
+        const matchedProd = inventoryProducts.find(p => sku && normalizeSearchText(p.sku) === sku)
+          || inventoryProducts.find(p => {
+            const productName = normalizeSearchText(p.name);
+            return name && productName && (productName.includes(name) || name.includes(productName));
+          });
 
         return {
           id: `item-${idx + 1}-${Date.now()}`,
@@ -257,7 +253,7 @@ export function NewPurchaseView({ onBack, onSuccess }: NewPurchaseViewProps) {
     setIsSubmitting(true);
     try {
       await addPurchaseInvoice({
-        supplierId: supplierId || `prov-quick-${Date.now()}`,
+        supplierId,
         supplierName: supplierName.trim(),
         supplierRuc: supplierRuc.trim(),
         documentNumber: documentNumber.trim(),
@@ -408,15 +404,15 @@ export function NewPurchaseView({ onBack, onSuccess }: NewPurchaseViewProps) {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
             <div className="sm:col-span-2">
               <label htmlFor="new-purchase-view-field-1" className="block text-xs font-semibold text-slate-700 mb-1">
-                Seleccionar Proveedor Registrado (Opcional)
+                Proveedor registrado
               </label>
               <select id="new-purchase-view-field-1"
                 value={supplierId}
                 onChange={(e) => handleSelectSupplier(e.target.value)}
                 className="w-full text-xs font-medium rounded-xl border border-slate-300 p-2.5 bg-slate-50 focus:bg-white focus:ring-2 focus:ring-[#004ac6] outline-hidden"
               >
-                <option value="">-- Proveedor no catalogado / Ingreso manual --</option>
-                {suppliers.map((s) => (
+                <option value="">Buscar por RUC o cédula al guardar</option>
+                {suppliers.filter(s => s.status !== "inactivo").map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.razonSocial} (RUC: {s.ruc})
                   </option>
