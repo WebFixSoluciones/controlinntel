@@ -3132,8 +3132,8 @@ test("Flujo E2E 58: Simplificación de formulario Asignar Servicio con modalidad
   );
   assert.ok(
     contractTab.includes("newSvcBillingDay") &&
-      contractTab.includes("Día 1 de cada mes") &&
-      contractTab.includes("Día 2 de cada mes"),
+      contractTab.includes("Día de emisión automática") &&
+      contractTab.includes("Array.from({ length: 31 }, (_, index) => index + 1)"),
     "Debe permitir definir el día de facturación mensual (ej. día 1, día 2)"
   );
   assert.ok(

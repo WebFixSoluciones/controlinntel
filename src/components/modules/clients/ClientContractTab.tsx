@@ -1168,24 +1168,18 @@ export function ClientContractTab({ client }: { client: Client }) {
 
                 <div>
                   <label htmlFor="client-contract-tab-field-5" className="block text-xs font-bold text-[#434655] mb-1">
-                    Día de cobro *
+                    Día de emisión automática *
                   </label>
                   <select id="client-contract-tab-field-5"
                     value={newSvcBillingDay}
-                    onChange={(e) => handleBillingDayChange(Number(e.target.value))}
+                    onChange={event => handleBillingDayChange(Number(event.target.value))}
                     className="w-full bg-white border border-[#cbd5e1] rounded-lg px-2.5 py-2 text-xs font-bold text-[#0b1c30] cursor-pointer focus:border-[#004ac6] focus:outline-hidden"
                   >
-                    <option value={1}>Día 1 de cada mes</option>
-                    <option value={2}>Día 2 de cada mes</option>
-                    <option value={5}>Día 5 de cada mes</option>
-                    <option value={10}>Día 10 de cada mes</option>
-                    <option value={15}>Día 15 de cada mes</option>
-                    <option value={20}>Día 20 de cada mes</option>
-                    <option value={25}>Día 25 de cada mes</option>
-                    <option value={28}>Día 28 de cada mes</option>
-                    <option value={30}>Día 30 de cada mes</option>
+                    {Array.from({ length: 31 }, (_, index) => index + 1).map(day => (
+                      <option key={day} value={day}>Día {day} de cada mes</option>
+                    ))}
                   </select>
-                  <span className="text-[10px] text-slate-400 mt-0.5 block">Vencimiento de la cuenta por cobrar</span>
+                  <span className="text-[10px] text-slate-400 mt-0.5 block">El prepago se emite desde el inicio del ciclo y el pospago tras su cierre.</span>
                 </div>
 
                 {/* Anticipo de Cobranza */}
@@ -1881,22 +1875,16 @@ export function ClientContractTab({ client }: { client: Client }) {
 
                   <div>
                     <label htmlFor="client-contract-tab-field-16" className="block text-xs font-bold text-[#434655] mb-1">
-                      Día de cobro *
+                      Día de emisión automática *
                     </label>
                     <select id="client-contract-tab-field-16"
                       value={editBillingDay}
-                      onChange={(e) => handleEditBillingDayChange(Number(e.target.value))}
-                      className="min-w-0 w-full bg-white border border-[#cbd5e1] rounded-lg px-2.5 py-2 text-xs font-bold text-[#0b1c30] cursor-pointer focus:border-[#004ac6] focus:outline-hidden"
+                      onChange={event => handleEditBillingDayChange(Number(event.target.value))}
+                      className="w-full bg-white border border-[#cbd5e1] rounded-lg px-2.5 py-2 text-xs font-bold text-[#0b1c30] cursor-pointer focus:border-[#004ac6] focus:outline-hidden"
                     >
-                      <option value={1}>Día 1 de cada mes</option>
-                      <option value={2}>Día 2 de cada mes</option>
-                      <option value={5}>Día 5 de cada mes</option>
-                      <option value={10}>Día 10 de cada mes</option>
-                      <option value={15}>Día 15 de cada mes</option>
-                      <option value={20}>Día 20 de cada mes</option>
-                      <option value={25}>Día 25 de cada mes</option>
-                      <option value={28}>Día 28 de cada mes</option>
-                      <option value={30}>Día 30 de cada mes</option>
+                      {Array.from({ length: 31 }, (_, index) => index + 1).map(day => (
+                        <option key={day} value={day}>Día {day} de cada mes</option>
+                      ))}
                     </select>
                   </div>
 

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { api } from "@/lib/api-client";
+import { downloadReport, type ReportColumn } from "@/lib/report-export";
 import { formatDateEC } from "@/lib/date-utils";
 import { useToast } from "@/lib/toast-context";
 import type { RenewalReminderHistoryEntry } from "@/lib/server/renewal-email";
@@ -54,6 +55,11 @@ interface ScheduleControlData {
   date: string;
   rows: ScheduleRow[];
   runs: RunSummary[];
+  report: {
+    notes: { client: string; document: string; service: string; total: number | null }[];
+    clientCount: number;
+    total: number | null;
+  };
   configuration: { schedulerConfigured: boolean; renewalEmailEnabled: boolean };
 }
 
@@ -142,6 +148,7 @@ export function RecurringScheduleControl({ clients, services, refresh }: Control
   const [requestVersion, setRequestVersion] = useState(0);
   const [result, setResult] = useState<LoadResult | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [linkingNote, setLinkingNote] = useState(false);
   const linkOperations = useRef(new Map<string, string>());
 
@@ -193,6 +200,50 @@ export function RecurringScheduleControl({ clients, services, refresh }: Control
       },
       "Vincular nota",
     );
+  };
+
+  const exportIssued = async (format: "xlsx" | "pdf") => {
+    const data = result?.data;
+    if (!data?.report.notes.length || exporting) return;
+    const { report } = data;
+    const title = `Reporte_recurrencia_${data.date}`;
+    const summary = `${formatDateEC(data.date)} · Quito · ${report.clientCount} clientes · ${report.notes.length} notas`;
+    const columns: ReportColumn[] = [
+      { key: "document", label: "Nota de venta" },
+      { key: "client", label: "Cliente" },
+      { key: "service", label: "Servicios y períodos" },
+    ];
+    if (report.total !== null) columns.push({ key: "total", label: "Total USD", money: true });
+    setExporting(true);
+    try {
+      if (format === "xlsx") {
+        await downloadReport(report.notes, columns, title, format,
+          report.total === null ? summary : `${summary} · Total emitido ${usd.format(report.total)}`);
+      } else {
+        const [{ jsPDF }, { default: autoTable }] = await Promise.all([import("jspdf"), import("jspdf-autotable")]);
+        const pdf = new jsPDF({ orientation: "landscape", format: "a4" });
+        pdf.setFontSize(16);
+        pdf.text("Reporte de ventas recurrentes", 14, 19);
+        pdf.setFontSize(10);
+        pdf.text(summary, 14, 27);
+        if (report.total !== null) pdf.text(`Total emitido ${usd.format(report.total)}`, 14, 33);
+        autoTable(pdf, {
+          startY: 39,
+          head: [columns.map(column => column.label)],
+          body: report.notes.map(note => report.total === null
+            ? [note.document, note.client, note.service]
+            : [note.document, note.client, note.service, usd.format(note.total ?? 0)]),
+          styles: { fontSize: 9 },
+          headStyles: { fillColor: [0, 74, 198] },
+          columnStyles: { 0: { cellWidth: 38 }, 1: { cellWidth: 70 }, 3: { halign: "right", cellWidth: 27 } },
+        });
+        pdf.save(`${title}.pdf`);
+      }
+    } catch (error) {
+      showError("No se pudo exportar el reporte", error instanceof Error ? error.message : "Intenta descargarlo nuevamente.");
+    } finally {
+      setExporting(false);
+    }
   };
 
   const data = result?.data;
@@ -323,12 +374,30 @@ export function RecurringScheduleControl({ clients, services, refresh }: Control
               </div>
             ) : (
               <p className="border-t border-slate-200 p-4 text-sm text-slate-600">
-                {filter === "all" ? "No hay servicios para el mes consultado." : "No hay servicios con el estado seleccionado."}
+                {filter === "all" ? "No hay servicios para la fecha consultada." : "No hay servicios con el estado seleccionado."}
               </p>
             )}
           </>
         )}
       </section>
+
+      {data?.report && (
+        <section aria-labelledby="recurring-report-title" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4">
+          <div>
+            <h2 id="recurring-report-title" className="text-base font-bold text-slate-900">Reporte de recurrencia</h2>
+            <p className="text-sm text-slate-700">
+              {formatDateEC(data.date)} · {data.report.clientCount} clientes · {data.report.notes.length} notas
+              {data.report.total !== null && <> · Total emitido <strong>{usd.format(data.report.total)}</strong></>}
+            </p>
+          </div>
+          <div className="flex gap-2">
+            <button type="button" disabled={exporting || !data.report.notes.length} onClick={() => void exportIssued("xlsx")}
+              className={`${filterClass} border-slate-300 text-blue-700 disabled:opacity-50`}>Exportar Excel</button>
+            <button type="button" disabled={exporting || !data.report.notes.length} onClick={() => void exportIssued("pdf")}
+              className={`${filterClass} border-slate-300 text-blue-700 disabled:opacity-50`}>Exportar PDF</button>
+          </div>
+        </section>
+      )}
 
       {data && (
         <section aria-labelledby="recurring-runs-title" className="rounded-xl border border-slate-200 bg-white">

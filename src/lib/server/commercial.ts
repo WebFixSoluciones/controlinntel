@@ -1097,15 +1097,17 @@ export async function runScheduledRecurringBilling(db: Firestore, today = getEcu
         const ready = periods.flatMap(entry => entry.plan && entry.row.status === "ready"
           ? [{ plan: entry.plan, paymentMethod: entry.paymentMethod }] : []);
         const review = periods.filter(entry => entry.row.status === "review").length;
-        if (!ready.length) return { created: false, review };
-        const methods = new Set(ready.map(entry => entry.paymentMethod));
-        const plans = ready.map(entry => entry.plan);
-        const invoice = await issueRecurringSale(c, clientId, plans, methods.size === 1 ? [...methods][0] : undefined, date);
-        c.commit("scheduledRecurringBilling", { invoiceId: invoice.id, scheduledDate: date }, digest([date, clientId, plans.map(plan => plan.key)]));
-        tx.update(runRef, { issued: Number(run.issued || 0) + 1 });
-        return { created: true, review };
+        if (!ready.length) return { created: 0, review };
+        const invoiceIds: string[] = [];
+        for (const { plan, paymentMethod } of ready) {
+          const invoice = await issueRecurringSale(c, clientId, [plan], paymentMethod, date);
+          invoiceIds.push(invoice.id);
+        }
+        c.commit("scheduledRecurringBilling", { invoiceIds, scheduledDate: date }, digest([date, clientId, ready.map(({ plan }) => plan.key)]));
+        tx.update(runRef, { issued: Number(run.issued || 0) + invoiceIds.length });
+        return { created: invoiceIds.length, review };
       });
-      if (result.created) issued++;
+      issued += result.created;
       reviewCount += result.review;
     } catch (error) {
       if (!(error instanceof HttpError)) console.error("[recurring-schedule] Error de emisión", clientId, error);

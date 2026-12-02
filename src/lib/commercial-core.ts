@@ -126,15 +126,22 @@ export function paymentDueOnIssue(plans: EligibleServicePeriod[], emissionDate: 
   return earliestDue < emissionDate ? emissionDate : earliestDue;
 }
 
+function scheduledIssueDate(service: RecordData, earliest: string) {
+  if (service.billingDay == null) return earliest;
+  const day = Number(service.billingDay);
+  const candidate = dateOnDay(earliest, day);
+  return candidate < earliest ? dateOnDay(addMonthsSafely(earliest, 1), day) : candidate;
+}
+
 export function scheduledServicePeriods(service: RecordData, today: string): EligibleServicePeriod[] {
   if (!validDate(today) || service.automaticBillingEnabled === false) return [];
   const periods: EligibleServicePeriod[] = [];
-  // Un período pospago anual comienza doce meses antes de su emisión.
-  for (let offset = 12; offset >= 0; offset--) {
+  // Un período pospago anual puede empezar trece meses antes si la emisión pasa al mes siguiente.
+  for (let offset = 13; offset >= 0; offset--) {
     const [year, month] = addMonthsSafely(today, -offset).split("-").map(Number);
     if (year < 2020 || year > 2100) continue;
     const plan = servicePeriod(service, month, year);
-    if (plan.eligible && plan.issueDate === today) periods.push(plan);
+    if (plan.eligible && scheduledIssueDate(service, plan.issueDate) === today) periods.push(plan);
   }
   return periods;
 }
@@ -149,17 +156,19 @@ export function previewScheduledService(service: RecordData, today: string) {
     return { reason: "La vigencia debe terminar en la fecha de inicio o después." };
   }
   const startMonth = start.slice(0, 7) + "-01";
-  const earliest = addMonthsSafely(today.slice(0, 7) + "-01", -12);
+  const earliest = addMonthsSafely(today.slice(0, 7) + "-01", -13);
   const from = startMonth > earliest ? startMonth : earliest;
   for (let index = 0; index <= 25; index++) {
     const [year, month] = addMonthsSafely(from, index).split("-").map(Number);
     if (year < 2020 || year > 2100) continue;
     const plan = servicePeriod(service, month, year);
-    if (!plan.eligible || plan.issueDate < today) continue;
+    if (!plan.eligible) continue;
+    const emissionDate = scheduledIssueDate(service, plan.issueDate);
+    if (emissionDate < today) continue;
     const period = plan.periodStart.slice(0, 7);
     if (service.lastBilledPeriod && (period <= service.lastBilledPeriod ||
       (service.billingFrequency === "anual" && period.slice(0, 4) === service.lastBilledPeriod))) continue;
-    return { emissionDate: plan.issueDate, plans: [plan], dueDate: plan.dueDate };
+    return { emissionDate, plans: [plan], dueDate: paymentDueOnIssue([plan], emissionDate) };
   }
   const first = planServicePeriod(service, month, year, addMonthsSafely(start, 13));
   return { reason: first.eligible ? "No hay un período pendiente para las próximas corridas. Revisa la vigencia en Ventas recurrentes." : first.reason };
