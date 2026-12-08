@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { getEcuadorDate } from "../date-utils.ts";
 import { executeCommercial, previewScheduledRecurringBilling, runScheduledRecurringBilling, type CommercialCommand } from "./commercial.ts";
 import { schemas } from "./schemas.ts";
 import { save, remove } from "./operations.ts";
@@ -9,7 +10,7 @@ import { requiresPublicTicketReply } from "../ticket-status.ts";
 import { expenseCategoriesWithDefaults } from "../expense-categories.ts";
 import { collectionPermissions } from "../permissions.ts";
 import { planSnapshotRecovery } from "../recovery-plan.ts";
-import { planServicePeriod, calculateLines, scheduledServicePeriods, previewScheduledService, initialServicePeriod, serviceBillingStart } from "../commercial-core.ts";
+import { addDays, planServicePeriod, calculateLines, scheduledServicePeriods, previewScheduledService, initialServicePeriod, serviceBillingStart } from "../commercial-core.ts";
 import { activeReceivables, summarizeOperatingExpenses, summarizeReceivables, summarizeCash } from "../financial-summary.ts";
 import { receivedPayments } from "../payment-report.ts";
 import type { Firestore } from "firebase-admin/firestore";
@@ -23,6 +24,26 @@ const user:UserProfile={uid:"qa",email:"qa@example.test",displayName:"QA",role:"
 const initial=()=>({clients:[{id:"a",businessName:"PRUEBA CLIENTE",identificationType:"PASAPORTE",identificationNumber:"QA-00001",status:"activo",currentBalance:0},{id:"b",businessName:"PRUEBA CLIENTE B",identificationNumber:"QA-00002",status:"activo",currentBalance:0}],inventoryProducts:[{id:"srv",name:"Servicio QA",sku:"QA",type:"servicio",salePrice:100,ivaRate:15,stock:0,tracksStock:false,status:"activo"}],bankAccounts:[{id:"bank",bankName:"Banco QA",currentBalance:1000,initialBalance:1000,status:"activa"},{id:"bank2",bankName:"Banco QA 2",currentBalance:0,initialBalance:0,status:"activa"}],suppliers:[{id:"supplier",razonSocial:"PROVEEDOR QA",ruc:"QA-111",status:"activo"}]});
 const run=(db:Database,action:CommercialCommand["action"],data:Record<string,any>,operationId=randomUUID())=>executeCommercial(user,{action,data,operationId},db as unknown as Firestore);
 const sale=(clientId="a",extra={})=>({clientId,documentType:"nota_venta",status:"registrado",date:"2026-10-01",items:[{id:"line",productId:"srv",name:"Servicio QA",quantity:1,unitPrice:100,ivaRate:15,discount:0}],paymentMethod:"credito",...extra});
+
+test("Los cobros y movimientos futuros no cambian la cartera ni el saldo bancario", async () => {
+  const db = new Database(initial());
+  const today = getEcuadorDate();
+  const tomorrow = addDays(today, 1);
+  const invoice = await run(db, "issueSale", sale());
+  const chargeId = `chg-inv-${invoice.id}`;
+  const cobro = { chargeId, bankAccountId: "bank", amount: 40, reference: "PAGO-QA", method: "Transferencia Bancaria" };
+  await assert.rejects(run(db, "payCharge", { ...cobro, date: tomorrow }), /fecha del cobro no puede ser futura/);
+  await assert.rejects(run(db, "bankMovement", {
+    bankAccountId: "bank", type: "ingreso", category: "ingreso_extraordinario", date: tomorrow, amount: 10,
+  }), /fecha del movimiento debe ser válida y no puede ser futura/);
+  assert.equal(db.list("financialMovements").length, 0);
+  assert.equal(db.row("bankAccounts", "bank").currentBalance, 1000);
+  assert.equal(db.row("monthlyCharges", chargeId).balanceRemaining, 115);
+  const recorded = await run(db, "payCharge", { ...cobro, date: today });
+  assert.equal(db.row("financialMovements", recorded.movementId).date, today);
+  assert.equal(db.row("bankAccounts", "bank").currentBalance, 1040);
+});
+
 
 test("Convertir una cotización registra una sola vez el cobro, el inventario y el vínculo con la nota", async () => {
   const router = { id: "router", name: "Router QA", type: "producto", salePrice: 100, ivaRate: 15, baseCost: 50,

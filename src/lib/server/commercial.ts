@@ -51,6 +51,7 @@ export class Context {
     this.put("clients",{...client,currentBalance:money(charges.reduce((s,c)=>s+chargeBalance(c),0))});
   }
   async bank(amount: number, bankId: string, originId: string, data: Row) {
+    if (!validDate(data.date) || data.date > this.today) throw new HttpError(400, "La fecha del movimiento debe ser válida y no puede ser futura.");
     const bank=await this.get("bankAccounts",bankId);
     if(bank.status!=="activa") throw new HttpError(400,"La cuenta está inactiva.");
     if(!amount) throw new HttpError(400,"El movimiento debe ser mayor que cero.");
@@ -168,6 +169,7 @@ async function payCharge(c: Context, data: Row) {
   const charge=await c.get("monthlyCharges",data.chargeId), amount=checkedAmount(data.amount);
   if(charge.status==="anulado" || amount>chargeBalance(charge)) throw new HttpError(409,"El abono excede el saldo pendiente o la deuda está anulada.");
   const date=checkedDate(data.date), id=randomUUID();
+  if (date > c.today) throw new HttpError(400,"La fecha del cobro no puede ser futura.");
   const reference = typeof data.reference === "string" ? data.reference.trim().slice(0, 200) : "";
   let movementId:string|undefined;
   if(data.advanceId) {

@@ -8,6 +8,8 @@ import { useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 import { useApp } from "@/lib/state";
 import { companyPeriodReport, reportNet, purchaseBalance } from "@/lib/company-reporting";
+import { expenseCategoriesWithDefaults } from "@/lib/expense-categories";
+import { formatFinanceCategory } from "./FinanceDashboard";
 import { getEcuadorDate } from "@/lib/date-utils";
 import { canUser } from "@/lib/permissions";
 import { canReadBillingDocument, canReadCollection } from "@/lib/persistence-contracts";
@@ -27,7 +29,8 @@ const cn = (...classes: Parameters<typeof clsx>) => twMerge(clsx(...classes));
 export function CompanyReportsPanel({ from, to, onPeriodChange, children }: { from: string; to: string; onPeriodChange: (from: string, to: string) => void; children: ReactNode }) {
   const source = useApp(), { showError } = useToast();
   const searchParams = useSearchParams();
-  const [tab, setTab] = useState<Tab>(() => searchParams.get("reporte") === "pagos" ? "pagos" : "resumen"), [search, setSearch] = useState(""), [status, setStatus] = useState("");
+  const requestedTab = searchParams.get("reporte");
+  const [tab, setTab] = useState<Tab>(() => requestedTab === "pagos" || requestedTab === "caja" ? requestedTab : "resumen"), [search, setSearch] = useState(""), [status, setStatus] = useState("");
   const root = useRef<HTMLDivElement>(null), report = companyPeriodReport(source, from, to);
   const canExport = canUser(source.currentUser, "finanzas", "canExportReports"), canCosts = canUser(source.currentUser, "inventarios", "canViewCosts");
   const partial = report.missingCosts > 0 || report.unknownPurchases > 0 || report.duplicateExpenses > 0 || report.needsExpenseReview;
@@ -62,7 +65,11 @@ export function CompanyReportsPanel({ from, to, onPeriodChange, children }: { fr
     rows = report.expenses;
   } else if (tab === "caja") {
     columns = [{ key: "date", label: "Fecha", date: true }, { key: "type", label: "Movimiento" }, { key: "category", label: "Categoría" }, { key: "description", label: "Concepto" }, { key: "bankAccountName", label: "Cuenta" }, { key: "amount", label: "Importe", money: true }];
-    rows = report.movements;
+    const names = new Map(expenseCategoriesWithDefaults(source.expenseCategories).map(category => [category.id, category.name]));
+    rows = report.movements.map(row => ({ ...row,
+      type: row.type === "ingreso" ? "Ingreso" : "Egreso",
+      category: names.get(row.category) || formatFinanceCategory(row.category),
+    }));
   }
   const states = [...new Set(rows.map(row => String(row.status || row.paymentStatus || row.type || "")))].filter(Boolean);
   const matches = createSearchMatcher(search);

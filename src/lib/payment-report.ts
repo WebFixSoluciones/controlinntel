@@ -1,4 +1,4 @@
-import { cents, chargeBalance, externalCash, money, type RecordData as Row } from "./commercial-core.ts";
+import { cents, chargeBalance, isExternalCashMovement, money, type RecordData as Row } from "./commercial-core.ts";
 
 export type PaymentReportSource = Partial<Record<"financialMovements" | "monthlyCharges" | "clientAdvances" | "bankAccounts", Row[]>>;
 
@@ -102,7 +102,7 @@ export function receivedPayments({ financialMovements = [], monthlyCharges = [],
     };
   }
 
-  const rows = externalCash(financialMovements)
+  const rows = financialMovements.filter(isExternalCashMovement)
     .filter(movement => movement.type === "ingreso" && cents(movement.amount) > 0 && ["cobro_cliente", "anticipo_cliente"].includes(movement.category))
     .map(movement => {
       const direct = movement.category === "cobro_cliente";

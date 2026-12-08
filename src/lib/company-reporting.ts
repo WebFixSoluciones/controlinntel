@@ -1,4 +1,4 @@
-import { cents, money, chargeBalance, validDate, type RecordData as Row } from "./commercial-core.ts";
+import { cents, money, chargeBalance, validDate, externalCash, cashTotals, isRecordedFinancialMovement, type RecordData as Row } from "./commercial-core.ts";
 import { availableClientCredit } from "./client-credit.ts";
 import { getEcuadorDate, addMonthsSafely, compareDatesDescending } from "./date-utils.ts";
 import { compareDocumentsDescending } from "./sales-policy.ts";
@@ -18,9 +18,10 @@ export function purchaseBalance(row: Row) {
 }
 
 export function reportCashSeries(movements: Row[], from = "", to = "", today = getEcuadorDate()) {
-  const dated = movements.filter(row => validDate(String(row.date || "").slice(0, 10)) && inReportPeriod(row.date, from, to));
+  const cutoff = to && to < today ? to : today;
+  const dated = externalCash(movements, from, cutoff);
   const months = dated.map(row => String(row.date).slice(0, 7)).sort();
-  const end = (to || (months.at(-1) && months.at(-1)! > today.slice(0, 7) ? months.at(-1)! + "-01" : today)).slice(0, 7) + "-01";
+  const end = cutoff.slice(0, 7) + "-01";
   const start = from ? from.slice(0, 7) + "-01" : months[0] ? months[0] + "-01" : addMonthsSafely(end, -5);
   const count = (Number(end.slice(0, 4)) - Number(start.slice(0, 4))) * 12 + Number(end.slice(5, 7)) - Number(start.slice(5, 7)) + 1;
   if (count <= 0) return [];
@@ -83,15 +84,14 @@ export function clientCommercialRows(source: ReportSource, from = "", to = "") {
   });
 }
 
-export function companyPeriodReport(source: ReportSource, from = "", to = "") {
+export function companyPeriodReport(source: ReportSource, from = "", to = "", today = getEcuadorDate()) {
   const sales = reportSales(source).filter(row => inReportPeriod(row.date, from, to));
   const purchases = (source.purchaseInvoices || []).filter(row => active(row) && inReportPeriod(row.date, from, to));
   const expenses = (source.expenses || []).filter(row => active(row) && inReportPeriod(row.expenseDate, from, to));
-  const movements = (source.financialMovements || []).filter(active);
-  const periodMovements = movements.filter(row => inReportPeriod(row.date, from, to));
-  const cash = periodMovements.filter(row => !row.transferId && !String(row.category).startsWith("transferencia") && !["apertura", "ajuste_conciliacion"].includes(row.category));
-  const incoming = cash.filter(row => row.type === "ingreso").reduce((sum, row) => sum + cents(row.amount), 0);
-  const outgoing = cash.filter(row => row.type === "egreso").reduce((sum, row) => sum + cents(row.amount), 0);
+  const movements = (source.financialMovements || []).filter(isRecordedFinancialMovement);
+  const cutoff = to && to < today ? to : today;
+  const cash = externalCash(movements, from, cutoff);
+  const totals = cashTotals(cash);
   const saleIds = new Set(sales.map(row => row.id));
   const saleCosts = new Map<string, number>();
   for (const movement of source.inventoryKardex || []) {
@@ -144,9 +144,9 @@ export function companyPeriodReport(source: ReportSource, from = "", to = "") {
       .reduce((sum, row) => sum + (row.type === "ingreso" ? cents(row.amount) : -cents(row.amount)), 0);
     const createdAt = String(bank.createdAt || "");
     const created = createdAt.includes("T") ? Number.isFinite(Date.parse(createdAt)) ? getEcuadorDate(createdAt) : "" : validDate(createdAt) ? createdAt : "";
-    const notOpenAtStart = Boolean(to && created && created > to || from && created && created >= from);
+    const notOpenAtStart = Boolean(created && (created > cutoff || from && created >= from));
     return { ...bank, current: Number(bank.currentBalance || 0), opening: notOpenAtStart ? 0 : from ? money(cents(bank.currentBalance || 0) - after(from, true)) : Number(bank.initialBalance || 0),
-      closing: to && created && created > to ? 0 : to ? money(cents(bank.currentBalance || 0) - after(to, false)) : Number(bank.currentBalance || 0) };
+      closing: created && created > cutoff ? 0 : money(cents(bank.currentBalance || 0) - after(cutoff, false)) };
   });
   const undatedBankMovements = movements.filter(row => row.bankAccountId && !validDate(String(row.date || "").slice(0, 10))).length;
   return {
@@ -157,7 +157,7 @@ export function companyPeriodReport(source: ReportSource, from = "", to = "") {
     banks, creditNotes, debitNotes, missingCosts, unknownPurchases, duplicateExpenses, undatedBankMovements, needsExpenseReview: referenceCost > 0 && opex + directPurchaseCost === 0,
     netSales: money(netSales), saleTotal: money(sales.reduce((sum, row) => sum + cents(row.total), 0)), cost: money(cost), referenceCost: money(referenceCost), opex: money(opex), directPurchaseCost: money(directPurchaseCost),
     purchaseTotal: money(purchases.reduce((sum, row) => sum + cents(row.total), 0)), operatingResult: money(netSales - cost - opex - directPurchaseCost),
-    incoming: money(incoming), outgoing: money(outgoing), cashFlow: money(incoming - outgoing),
+    incoming: totals.ingresos, outgoing: totals.egresos, cashFlow: totals.neto,
     advancesReceived: money(cash.filter(row => row.category === "anticipo_cliente" && row.type === "ingreso").reduce((sum, row) => sum + cents(row.amount), 0)),
     receivables: money(currentReceivables), payables: money(currentPayables), availableCredit: money((source.clientAdvances || []).filter(row => active(row)).reduce((sum, row) => sum + cents(row.remaining || 0), 0)),
     liquidity: money(banks.reduce((sum, bank) => sum + cents(bank.current), 0)) };

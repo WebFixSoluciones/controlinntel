@@ -1,6 +1,7 @@
 "use client";
 
 import { createSearchMatcher } from "@/lib/search";
+import { isRecordedFinancialMovement } from "@/lib/commercial-core";
 import { compareDatesDescending, getEcuadorDate } from "@/lib/date-utils";
 
 import React, { useState } from "react";
@@ -84,7 +85,7 @@ export function MovementsTab() {
 
   const matches = createSearchMatcher(searchQuery);
   const filteredMovements = (financialMovements || []).filter((m) => {
-    if (!m || m.status === "anulado") return false;
+    if (!m || !isRecordedFinancialMovement(m)) return false;
     const matchSearch = matches(m.description, categoryLabel(m.category), m.referenceNumber);
     const matchType = filterType === "todos" || m.type === filterType;
     const matchBank = filterBank === "todos" || m.bankAccountId === filterBank;

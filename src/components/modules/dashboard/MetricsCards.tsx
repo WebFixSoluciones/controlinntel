@@ -1,10 +1,11 @@
 "use client";
 
 import React from "react";
-import { canAccessModule } from "@/lib/permissions";
+import Link from "next/link";
+import { canAccessModule, canAccessSubmodule } from "@/lib/permissions";
 import { useApp } from "@/lib/state";
 import { monthlyCashSummary } from "@/lib/commercial-core";
-import { getEcuadorDate } from "@/lib/date-utils";
+import { formatDateEC, getEcuadorDate } from "@/lib/date-utils";
 import { Users, Banknote, Receipt, CreditCard } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 
@@ -12,11 +13,9 @@ export function MetricsCards() {
   const { clients, financialMovements, currentUser } = useApp();
 
   const activeClients = clients.filter((c) => c.status === "activo").length;
-  const cash = monthlyCashSummary(financialMovements, getEcuadorDate()).slice(-1)[0];
-  const mrr = cash.ingresos;
-  const totalExpenses = cash.egresos;
-  const netUtility = mrr - totalExpenses;
-  const isNetNegative = netUtility < 0;
+  const today = getEcuadorDate();
+  const { ingresos, egresos, neto } = monthlyCashSummary(financialMovements, today).at(-1)!;
+  const isNetNegative = neto < 0;
 
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -53,15 +52,15 @@ export function MetricsCards() {
         </div>
         <div className="mt-2 flex items-baseline gap-2.5">
           <span className="text-2xl font-black text-[#0b1c30] tracking-tight font-tnum">
-            ${mrr.toLocaleString("es-EC", { minimumFractionDigits: 2 })}
+            ${ingresos.toLocaleString("es-EC", { minimumFractionDigits: 2 })}
           </span>
           <Badge className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#ecfdf5] text-[#065f46] flex items-center gap-1 border border-[#a7f3d0]">
-            Confirmados
+            Registrados
           </Badge>
         </div>
       </div>
 
-      {/* 3. Gastos */}
+      {/* 3. Egresos de caja */}
       <div className="p-4 rounded-xl bg-white border border-[#e2e8f0] shadow-lumina-card flex flex-col justify-between">
         <div className="flex items-center justify-between">
           <span className="text-[11px] font-bold text-[#737686] uppercase tracking-wider">
@@ -73,12 +72,12 @@ export function MetricsCards() {
         </div>
         <div className="mt-2 flex items-baseline gap-2.5">
           <span className="text-2xl font-black text-[#0b1c30] tracking-tight font-tnum">
-            ${totalExpenses.toLocaleString("es-EC", { minimumFractionDigits: 2 })}
+            ${egresos.toLocaleString("es-EC", { minimumFractionDigits: 2 })}
           </span>
         </div>
       </div>
 
-      {/* 4. Utilidad Neta */}
+      {/* 4. Flujo neto */}
       <div className="p-4 rounded-xl bg-white border border-[#e2e8f0] shadow-lumina-card flex flex-col justify-between">
         <div className="flex items-center justify-between">
           <span className="text-[11px] font-bold text-[#737686] uppercase tracking-wider">
@@ -94,7 +93,7 @@ export function MetricsCards() {
           <span className={`text-2xl font-black tracking-tight font-tnum ${
             isNetNegative ? "text-[#ef4444]" : "text-[#10B981]"
           }`}>
-            {isNetNegative ? "-" : ""}${Math.abs(netUtility).toLocaleString("es-EC", { minimumFractionDigits: 2 })}
+            {isNetNegative ? "-" : ""}${Math.abs(neto).toLocaleString("es-EC", { minimumFractionDigits: 2 })}
           </span>
           <Badge className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
             isNetNegative
@@ -103,6 +102,11 @@ export function MetricsCards() {
           }`}>
             {isNetNegative ? "Negativa" : "Positiva"}
           </Badge>
+        </div>
+        <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+          <span>Corte al {formatDateEC(today)} · Quito</span>
+          {canAccessSubmodule(currentUser, "finanzas", "reportes") &&
+            <Link href="/finanzas?sub=reportes&reporte=caja&periodo=mes" className="font-semibold text-[#004ac6] hover:underline">Ver Caja y bancos</Link>}
         </div>
       </div>
       </>}

@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { monthlyCashSummary } from "./commercial-core.ts";
+import { summarizeCash } from "./financial-summary.ts";
 import { inReportPeriod, companyPeriodReport, clientCommercialRows, reportSales, purchaseBalance, reportSearchText, reportCashSeries, type ReportSource } from "./company-reporting.ts";
 
 const fiscal = { estadoSRI: "AUTORIZADO", authorizationVerified: true, ambiente: "2" };
@@ -197,10 +199,42 @@ test("La apertura de una cuenta creada en UTC respeta el día de Ecuador", () =>
 
 test("La gráfica conserva todo el período seleccionado, incluidos movimientos anteriores a los últimos seis meses", () => {
   const movements = [{ date: "2026-01-10", type: "ingreso", amount: 100 }, { date: "2026-11-09", type: "ingreso", amount: 50 }, { date: "2026-02-01", type: "egreso", amount: 25 }];
-  const series = reportCashSeries(movements, "2026-01-01", "2026-12-31");
+  const series = reportCashSeries(movements, "2026-01-01", "2026-12-31", "2026-12-31");
   assert.equal(series.length, 12); assert.equal(series[0].mes, "2026-01"); assert.equal(series[0].ingresos, 100);
   assert.equal(series.reduce((sum, row) => sum + row.neto, 0), 125);
-  const longHistory = reportCashSeries([...movements, { date: "2000-01-01", type: "ingreso", amount: 20 }], "2000-01-01", "2026-12-31");
+  const longHistory = reportCashSeries([...movements, { date: "2000-01-01", type: "ingreso", amount: 20 }], "2000-01-01", "2026-12-31", "2026-12-31");
   assert.equal(longHistory.length, 27); assert.equal(longHistory[0].mes, "2000");
   assert.equal(longHistory.reduce((sum, row) => sum + row.neto, 0), 145);
+});
+
+test("Dashboard y reportes de caja usan el mismo corte y excluyen movimientos no efectivos", () => {
+  const from = "2026-12-01", today = "2026-12-07";
+  const incoming = { date: today, type: "ingreso", category: "cobro_cliente", amount: 120.30 };
+  const outgoing = { date: from, type: "egreso", category: "pago_proveedor", amount: 20.15 };
+  const financialMovements = [
+    incoming, outgoing,
+    { ...incoming, date: "2026-12-07T14:00:00Z", amount: 0.10 },
+    { ...incoming, date: "2026-12-08" },
+    { ...incoming, date: "2026-12-40" },
+    { ...incoming, status: "anulada" },
+    { ...incoming, status: "anulado" },
+    { ...incoming, status: "borrador" },
+    { ...incoming, deletedAt: today },
+    { ...incoming, category: "apertura" },
+    { ...incoming, category: "ajuste_conciliacion" },
+    { ...incoming, transferId: "t" },
+    { ...incoming, category: "transferencia_interna" },
+    { ...incoming, type: "otro" },
+  ];
+  const expected = { mes: "2026-12", ingresos: 120.4, egresos: 20.15, neto: 100.25 };
+  assert.deepEqual(monthlyCashSummary(financialMovements, today).at(-1), expected);
+  assert.deepEqual(reportCashSeries(financialMovements, from, "2026-12-31", today), [expected]);
+  assert.deepEqual(summarizeCash(financialMovements, from, today), {
+    totalIngresos: 120.4, totalEgresos: 20.15, devoluciones: 0, saldoNeto: 100.25,
+  });
+  for (const to of ["", today, "2026-12-31"]) {
+    const report = companyPeriodReport({ financialMovements }, from, to, today);
+    assert.deepEqual([report.incoming, report.outgoing, report.cashFlow], [120.4, 20.15, 100.25]);
+    assert.equal(report.movements.length, 3);
+  }
 });

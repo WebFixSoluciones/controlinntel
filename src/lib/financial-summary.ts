@@ -1,4 +1,4 @@
-import { cents, money, chargeBalance, externalCash, type RecordData } from "./commercial-core.ts";
+import { cents, money, chargeBalance, externalCash, cashTotals, type RecordData } from "./commercial-core.ts";
 
 export function activeReceivables<T extends RecordData>(charges: T[]): T[] {
   return charges.filter(charge => charge.status !== "anulado");
@@ -34,10 +34,9 @@ export function summarizeOperatingExpenses(expenses: RecordData[]) {
   return { total: money(total), byCategory: Object.fromEntries(Object.entries(byCategory).map(([category, amount]) => [category, money(amount)])) };
 }
 
-export function summarizeCash(movements: RecordData[]) {
-  const external = externalCash(movements);
-  const incoming = external.filter((row) => row.type === "ingreso").reduce((sum, row) => sum + cents(row.amount), 0);
-  const outgoing = external.filter((row) => row.type === "egreso").reduce((sum, row) => sum + cents(row.amount), 0);
-  const refunds = external.filter((row) => row.type === "egreso" && row.category === "devolucion_anticipo").reduce((sum, row) => sum + cents(row.amount), 0);
-  return { totalIngresos: money(incoming), totalEgresos: money(outgoing), devoluciones: money(refunds), saldoNeto: money(incoming - outgoing) };
+export function summarizeCash(movements: RecordData[], from = "", to = "") {
+  const external = externalCash(movements, from, to);
+  const { ingresos, egresos, neto } = cashTotals(external);
+  const refunds = external.filter(row => row.type === "egreso" && row.category === "devolucion_anticipo").reduce((sum, row) => sum + cents(row.amount), 0);
+  return { totalIngresos: ingresos, totalEgresos: egresos, devoluciones: money(refunds), saldoNeto: neto };
 }

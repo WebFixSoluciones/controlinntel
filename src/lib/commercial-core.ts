@@ -183,16 +183,41 @@ export function chargeBalance(charge: RecordData) {
   if (charge.status === "anulado") return 0;
   return charge.balanceRemaining === undefined ? Math.max(0, cents(charge.total) - cents(charge.paidAmount ?? (charge.status === "pagado" ? charge.total : 0))) : cents(charge.balanceRemaining);
 }
-export function externalCash(movements: RecordData[]) {
-  return movements.filter(m => m.status !== "anulado" && !m.transferId && !String(m.category).startsWith("transferencia") && !["apertura","ajuste_conciliacion"].includes(m.category));
+export function isRecordedFinancialMovement(movement: RecordData) {
+  return !movement.deletedAt && !["anulado", "anulada", "borrador"].includes(movement.status)
+    && (movement.type === "ingreso" || movement.type === "egreso");
+}
+
+export function isExternalCashMovement(movement: RecordData) {
+  return isRecordedFinancialMovement(movement) && !movement.transferId
+    && !String(movement.category).startsWith("transferencia")
+    && !["apertura", "ajuste_conciliacion"].includes(movement.category);
+}
+
+/** Only dated, effective cash flows. Bank balances may also contain internal movements. */
+export function externalCash<T extends RecordData>(movements: T[], from = "", to = "") {
+  return movements.filter(movement => {
+    if (!isExternalCashMovement(movement)) return false;
+    const date = String(movement.date || "").slice(0, 10);
+    return validDate(date) && (!from || date >= from) && (!to || date <= to);
+  });
+}
+
+export function cashTotals(movements: RecordData[]) {
+  let income = 0;
+  let expenses = 0;
+  for (const movement of movements) {
+    if (movement.type === "ingreso") income += cents(movement.amount);
+    else if (movement.type === "egreso") expenses += cents(movement.amount);
+  }
+  return { ingresos: money(income), egresos: money(expenses), neto: money(income - expenses) };
 }
 
 export function monthlyCashSummary(movements: RecordData[], today: string) {
-  const current=today.slice(0,7)+"-01", cash=externalCash(movements);
-  return Array.from({length:6},(_,index)=>{
-    const month=addMonthsSafely(current,index-5).slice(0,7), rows=cash.filter(m=>String(m.date).startsWith(month));
-    const ingresos=money(rows.filter(m=>m.type==="ingreso").reduce((sum,m)=>sum+cents(m.amount),0));
-    const egresos=money(rows.filter(m=>m.type==="egreso").reduce((sum,m)=>sum+cents(m.amount),0));
-    return {mes:month,ingresos,egresos,neto:money(cents(ingresos)-cents(egresos))};
+  const current = today.slice(0, 7) + "-01";
+  const cash = externalCash(movements, addMonthsSafely(current, -5), today);
+  return Array.from({ length: 6 }, (_, index) => {
+    const mes = addMonthsSafely(current, index - 5).slice(0, 7);
+    return { mes, ...cashTotals(cash.filter(movement => String(movement.date).startsWith(mes))) };
   });
 }

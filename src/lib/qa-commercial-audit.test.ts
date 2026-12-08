@@ -461,7 +461,7 @@ test("QA TEST 7: Verificación de Remediación de Inconsistencias UX/UI y Proces
   // La caja se calcula desde una única fuente (externalCash) y ya no se suma la
   // recaudación por cobros a los movimientos bancarios.
   const hasFixedDoubleCount =
-    reportsContent.includes("externalCash(financialMovements)") &&
+    reportsContent.includes("externalCash(allMovements, from, cashCutoff)") &&
     !reportsContent.includes("totalRecaudado + movIngresos");
   assert.ok(hasFixedDoubleCount, "VERIFICACIÓN: FinancialReportsTab usa una única fuente de caja y no vuelve a sumar la recaudación a los movimientos de ingreso");
 

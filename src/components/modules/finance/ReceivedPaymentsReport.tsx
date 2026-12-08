@@ -7,8 +7,9 @@ import { Eye } from "lucide-react";
 import { ActionIconButton } from "@/components/ui/ActionIconButton";
 import { DocumentTablePagination, useDocumentPagination } from "@/components/ui/DocumentTablePagination";
 import { inReportPeriod } from "@/lib/company-reporting";
-import { cents, money } from "@/lib/commercial-core";
+import { cents, money, validDate } from "@/lib/commercial-core";
 import { receivedPayments, type ReceivedPayment } from "@/lib/payment-report";
+import { getEcuadorDate } from "@/lib/date-utils";
 import { canUser } from "@/lib/permissions";
 import { canReadCollection } from "@/lib/persistence-contracts";
 import { downloadReport, type ReportColumn } from "@/lib/report-export";
@@ -50,7 +51,12 @@ export function ReceivedPaymentsReport({ from, to }: { from: string; to: string 
     && (!accountId || row.accountId === accountId) && (!status || row.status === status)
     && matches(row.reference, row.originDocument, row.documents, row.client, row.ruc));
   const page = useDocumentPagination(results, [from, to, accountId, status, search]);
-  const total = money(results.reduce((sum, row) => sum + (row.movementId ? cents(row.amount) : 0), 0));
+  const today = getEcuadorDate();
+  const posted = results.filter(row => row.movementId && validDate(row.date) && row.date <= today);
+  const total = money(posted.reduce((sum, row) => sum + cents(row.amount), 0));
+  const missingReferences = posted.filter(row => row.status === "Sin comprobante");
+  const missingTotal = money(missingReferences.reduce((sum, row) => sum + cents(row.amount), 0));
+  const dateIssues = results.filter(row => row.movementId && (!validDate(row.date) || row.date > today)).length;
   const canExport = canUser(currentUser, "finanzas", "canExportReports");
   const canEdit = canUser(currentUser, "finanzas", "canRegisterReceipts");
   const canVoid = canUser(currentUser, "finanzas", "canCancelPayments");
@@ -82,6 +88,8 @@ export function ReceivedPaymentsReport({ from, to }: { from: string; to: string 
         <label className="grid gap-1 font-medium">Estado de referencia<select className={field} value={status} onChange={event => setStatus(event.target.value)}><option value="">Todos los estados</option>{["Con comprobante", "Sin comprobante", "Revisar referencia de venta", "Sin movimiento vinculado"].map(label => <option key={label}>{label}</option>)}</select></label>
       </div>
       <p className="text-slate-600 tabular-nums">{results.length} resultados · Total de ingresos con movimiento <strong className="ui-emphasis">${total.toFixed(2)}</strong></p>
+      {missingReferences.length > 0 && <p className="text-amber-800 tabular-nums">Sin comprobante bancario: {missingReferences.length} pagos por ${missingTotal.toFixed(2)}</p>}
+      {dateIssues > 0 && <p role="status" className="text-amber-800">{dateIssues} pagos con fecha pendiente de corrección, fuera del total de caja.</p>}
     </div>
     <div role="region" aria-label="Listado de pagos recibidos" tabIndex={0} className="overflow-x-auto">
       <table className="w-full min-w-[60rem] text-left">

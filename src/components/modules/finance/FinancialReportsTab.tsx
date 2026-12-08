@@ -41,13 +41,17 @@ import {
 import { formatFinanceCategory } from "./FinanceDashboard";
 import { expenseCategoriesWithDefaults } from "@/lib/expense-categories";
 import { inReportPeriod, chargeReportDate, purchaseBalance, reportCashSeries } from "@/lib/company-reporting";
+import { useSearchParams } from "next/navigation";
 import { CompanyReportsPanel } from "./CompanyReportsPanel";
 import { Badge } from "@/components/ui/Badge";
 
 type ReportTab = "resumen" | "cobranzas" | "gastos" | "cxc" | "cxp" | "bancos";
 
 export function FinancialReportsTab() {
-  const [from, setFrom] = useState(""), [to, setTo] = useState("");
+  const month = useSearchParams().get("periodo") === "mes";
+  const today = getEcuadorDate();
+  const [from, setFrom] = useState(month ? today.slice(0, 7) + "-01" : "");
+  const [to, setTo] = useState(month ? today : "");
   return <CompanyReportsPanel from={from} to={to} onPeriodChange={(start, end) => { setFrom(start); setTo(end); }}><FinancialReportsDetails from={from} to={to} /></CompanyReportsPanel>;
 }
 
@@ -64,7 +68,8 @@ function FinancialReportsDetails({ from, to }: { from: string; to: string }) {
   } = useApp();
   const monthlyCharges = allCharges.filter(row => inReportPeriod(chargeReportDate(row), from, to));
   const expenses = allExpenses.filter(row => row.status !== "anulado" && inReportPeriod(row.expenseDate, from, to));
-  const financialMovements = allMovements.filter(row => row.status !== "anulado" && inReportPeriod(row.date, from, to));
+  const today = getEcuadorDate();
+  const cashCutoff = to && to < today ? to : today;
   const purchaseInvoices = allPurchases.filter(row => !["anulado", "anulada"].includes(String("status" in row ? row.status : "")) && inReportPeriod(row.date, from, to));
   const { showSuccess, showError } = useToast();
   const reportRef = useRef<HTMLDivElement>(null);
@@ -86,8 +91,7 @@ function FinancialReportsDetails({ from, to }: { from: string; to: string }) {
   // 1. CÁLCULO DE COBRANZAS (Monthly Charges)
   const cobranzasMetrics = useMemo(() => summarizeReceivables(monthlyCharges), [monthlyCharges]);
 
-  // Cash flow has one source: confirmed external financial movements.
-  const cashMovements = useMemo(() => externalCash(financialMovements), [financialMovements]);
+  const cashMovements = externalCash(allMovements, from, cashCutoff);
   const gastosMetrics = useMemo(() => summarizeOperatingExpenses(expenses), [expenses]);
   const categoryNames = new Map(expenseCategoriesWithDefaults(expenseCategories).map(item => [item.id, item.name]));
   const expenseLabel = (id: string) => categoryNames.get(id) || formatFinanceCategory(id);
@@ -96,7 +100,7 @@ function FinancialReportsDetails({ from, to }: { from: string; to: string }) {
   const filteredExpenses = expenses.filter(expense => (filterCategory === "todas" || expense.category === filterCategory) &&
     matches(expense.supplierName, expense.supplierRuc, expense.description, expense.invoiceNumber)).sort(compareDatesDescending);
 
-  const flujoMetrics = useMemo(() => summarizeCash(financialMovements), [financialMovements]);
+  const flujoMetrics = useMemo(() => summarizeCash(allMovements, from, cashCutoff), [allMovements, from, cashCutoff]);
 
   // 4. CÁLCULO DE CUENTAS POR COBRAR (CxC)
   const cxcList = useMemo(() => {
@@ -166,7 +170,7 @@ function FinancialReportsDetails({ from, to }: { from: string; to: string }) {
     };
   }, [bankAccounts]);
 
-  const chartData = useMemo(() => reportCashSeries(cashMovements, from, to), [cashMovements, from, to]);
+  const chartData = useMemo(() => reportCashSeries(allMovements, from, to, today), [allMovements, from, to, today]);
 
   const chargesByDocument = monthlyCharges.filter(c => c.status !== "anulado").sort(compareDocumentsDescending);
   const visibleCharges = chargesByDocument
@@ -1092,7 +1096,7 @@ function FinancialReportsDetails({ from, to }: { from: string; to: string }) {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#f1f5f9]">
-                  {financialMovements
+                  {cashMovements
                     .filter((m) => m.type === "ingreso")
                     .sort(compareDatesDescending)
                     .map((m) => (
