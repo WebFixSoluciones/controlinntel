@@ -75,6 +75,18 @@ export function resolveInitialRenewalDate(service: RecordData, firstPeriodEnd: s
   return candidate;
 }
 
+const SHORT_MONTHS_ES = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"];
+
+export function formatShortMonthYearEs(dateOrPeriod?: string): string {
+  if (!dateOrPeriod) return "";
+  const match = /^(\d{4})-(\d{2})/.exec(dateOrPeriod);
+  if (!match) return dateOrPeriod;
+  const year = match[1];
+  const monthIndex = Number(match[2]) - 1;
+  if (monthIndex < 0 || monthIndex > 11) return dateOrPeriod;
+  return `${SHORT_MONTHS_ES[monthIndex]} ${year}`;
+}
+
 export type ServiceRenewalStatus = {
   label: string;
   tone: "rose" | "amber" | "emerald" | "slate";
@@ -133,17 +145,18 @@ export function getServiceRenewalStatus(service: RecordData, today = getEcuadorD
   }
 
   const isMonthly = (service.billingFrequency || "mensual") === "mensual";
+  const nextMonthLabel = formatShortMonthYearEs(nextDate);
   if (isMonthly) {
     if (diffDays <= 5) {
       return {
-        label: diffDays === 0 ? "Cobra hoy" : `Próximo cobro (${diffDays}d)`,
+        label: diffDays === 0 ? "Cobra hoy" : `Próx. cobro (${diffDays}d)`,
         tone: "amber",
         daysLeft: diffDays,
         isExpiringSoon: true,
       };
     }
     return {
-      label: `Al día (${diffDays}d)`,
+      label: nextMonthLabel ? `Al día · Próx. ${nextMonthLabel} (${diffDays}d)` : `Al día (${diffDays}d)`,
       tone: "emerald",
       daysLeft: diffDays,
       isExpiringSoon: false,
@@ -167,7 +180,7 @@ export function getServiceRenewalStatus(service: RecordData, today = getEcuadorD
     };
   }
   return {
-    label: `Al día (${diffDays}d)`,
+    label: nextMonthLabel ? `Al día · Próx. ${nextMonthLabel} (${diffDays}d)` : `Al día (${diffDays}d)`,
     tone: "emerald",
     daysLeft: diffDays,
     isExpiringSoon: false,

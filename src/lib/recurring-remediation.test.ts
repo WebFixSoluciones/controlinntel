@@ -1,11 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  formatShortMonthYearEs,
   getServiceRenewalStatus,
   nextRenewalAfterPeriod,
   planManualServicePeriod,
   resolveInitialRenewalDate,
 } from "./commercial-core.ts";
+import { badgeTone } from "./badge-tone.ts";
 import { executeCommercial, runScheduledRecurringBilling } from "./server/commercial.ts";
 import { Database } from "./server/testing/commercial-database.ts";
 
@@ -172,13 +174,16 @@ test("REC-04: anular la nota revierte nextRenewalDate y resolveInitialRenewalDat
   );
 });
 
-test("REC-05: getServiceRenewalStatus calibra alertas mensuales (<=5d) vs anuales (<=15d/<=30d) sin falsos vencidos", () => {
+test("REC-05: getServiceRenewalStatus calibra alertas mensuales (<=5d) vs anuales (<=15d/<=30d) y muestra próximo período sin alarmar", () => {
   const monthlyOk = getServiceRenewalStatus(
-    { billingFrequency: "mensual", nextRenewalDate: "2026-12-25", status: "activo" },
+    { billingFrequency: "mensual", nextRenewalDate: "2027-01-01", status: "activo" },
     "2026-12-14"
   );
   assert.equal(monthlyOk.tone, "emerald");
   assert.equal(monthlyOk.isExpiringSoon, false);
+  assert.equal(monthlyOk.label, "Al día · Próx. Ene 2027 (18d)");
+  assert.equal(badgeTone(monthlyOk.label), "positive");
+  assert.equal(formatShortMonthYearEs("2026-11"), "Nov 2026");
 
   const monthlySoon = getServiceRenewalStatus(
     { billingFrequency: "mensual", nextRenewalDate: "2026-12-19", status: "activo" },
@@ -186,6 +191,7 @@ test("REC-05: getServiceRenewalStatus calibra alertas mensuales (<=5d) vs anuale
   );
   assert.equal(monthlySoon.tone, "amber");
   assert.equal(monthlySoon.isExpiringSoon, true);
+  assert.equal(badgeTone(monthlySoon.label), "warning");
 
   const annualWarn = getServiceRenewalStatus(
     { billingFrequency: "anual", nextRenewalDate: "2026-12-28", status: "activo" },

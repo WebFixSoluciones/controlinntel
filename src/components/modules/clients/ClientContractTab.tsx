@@ -20,7 +20,7 @@ import { canAccessRoute, canAccessSubmodule, canUser, canViewClientServicePart }
 import { useApp } from "@/lib/state";
 import { useToast } from "@/lib/toast-context";
 import { safeNumber } from "@/lib/print-service";
-import { addDays, calculateLines, getServiceRenewalStatus, previewScheduledService, initialServicePeriod, isServiceBillable, resolveInitialRenewalDate, serviceBillingStart, validDate } from "@/lib/commercial-core";
+import { addDays, calculateLines, formatShortMonthYearEs, getServiceRenewalStatus, previewScheduledService, initialServicePeriod, isServiceBillable, resolveInitialRenewalDate, serviceBillingStart, validDate } from "@/lib/commercial-core";
 import {
   getEcuadorDate,
   formatDateEC,
@@ -1476,7 +1476,7 @@ export function ClientContractTab({ client }: { client: Client }) {
                     `Cobro: día ${svc.billingDay ?? 1}`,
                     `Anticipo: día ${svc.advanceNoticeDay ?? 26}`,
                     svc.contractEndDate && `Fin: ${formatDateEC(svc.contractEndDate)}`,
-                    svc.lastBilledPeriod ? `Últ. facturado: ${svc.lastBilledPeriod}` : `Alta: ${svc.installationDate || "—"}`,
+                    svc.lastBilledPeriod ? `Enviado: ${formatShortMonthYearEs(svc.lastBilledPeriod)}` : `Alta: ${svc.installationDate || "—"}`,
                     (svc.lastNotificationPreparedAt || svc.lastNotificationSentAt) && `Aviso preparado: ${svc.lastNotificationPreparedAt || svc.lastNotificationSentAt}`,
                   ].filter(Boolean).join(" · ");
 
@@ -1535,7 +1535,20 @@ export function ClientContractTab({ client }: { client: Client }) {
                             }
                             className="ui-cell-control w-full cursor-pointer rounded-md border border-[#e2e8f0] px-1.5 tabular-nums"
                           />
-                          <Badge className="w-fit">{renewal.label}</Badge>
+                          <Badge
+                            status={
+                              renewal.tone === "emerald"
+                                ? "al dia"
+                                : renewal.tone === "rose"
+                                ? "vencido"
+                                : renewal.tone === "amber"
+                                ? "por renovar"
+                                : undefined
+                            }
+                            className="w-fit"
+                          >
+                            {renewal.label}
+                          </Badge>
                         </div>
                       </td>
 

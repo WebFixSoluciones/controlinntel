@@ -6,10 +6,10 @@ import { ActionIconButton } from "@/components/ui/ActionIconButton";
 
 import React, { useState, useMemo, useEffect } from "react";
 import { useApp } from "@/lib/state";
-import { calculateLines, getServiceRenewalStatus, isServiceBillable, planManualServicePeriod } from "@/lib/commercial-core";
+import { calculateLines, formatShortMonthYearEs, getServiceRenewalStatus, isServiceBillable, planManualServicePeriod } from "@/lib/commercial-core";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { getEcuadorDate } from "@/lib/date-utils";
+import { diffInCalendarDays, formatDateEC, getEcuadorDate } from "@/lib/date-utils";
 import { api } from "@/lib/api-client";
 import { useToast } from "@/lib/toast-context";
 import { Client, ClientService, ServiceBillingFrequency, ServiceStatus, SriInvoice } from "@/types";
@@ -157,14 +157,35 @@ export function RecurringBillingView({ onOpenInvoiceRide }: RecurringBillingView
           const issued = Boolean(evidence?.issued || legacyBilled && !cancelled);
           return { service, plan: planManualServicePeriod(service, selectedMonthNum, selectedYear), issued, cancelled };
         });
+        const today = getEcuadorDate();
         const available = plans.filter(({ plan, issued }) => plan.eligible && !issued);
+        const dueNowPlans = available.filter(({ plan }) => plan.eligible && plan.issueDate <= today);
+        const scheduledFuturePlans = available.filter(({ plan }) => plan.eligible && plan.issueDate > today);
         const billableServices = available.map(p => p.service);
+        const dueNowServices = dueNowPlans.map(p => p.service);
         const nonBillableServices = matchingFreqServices.filter(service => !billableServices.some(s => s.id === service.id));
         const eligibleLines = available.flatMap(({ plan }) => plan.eligible ? [plan.line] : []);
+        const dueNowLines = dueNowPlans.flatMap(({ plan }) => plan.eligible ? [plan.line] : []);
+        const scheduledFutureLines = scheduledFuturePlans.flatMap(({ plan }) => plan.eligible ? [plan.line] : []);
         const calculated = eligibleLines.length ? calculateLines(eligibleLines) : { subtotal: 0, ivaTotal: 0, total: 0 };
+        const dueNowTotal = dueNowLines.length ? calculateLines(dueNowLines).total : 0;
+        const scheduledFutureTotal = scheduledFutureLines.length ? calculateLines(scheduledFutureLines).total : 0;
         const subtotal = calculated.subtotal, iva = calculated.ivaTotal, total = calculated.total;
         const relevantPlans = plans.filter(({ plan, issued }) => plan.eligible || issued);
         const alreadyBilledInPeriod = relevantPlans.length > 0 && relevantPlans.every(plan => plan.issued);
+        const anyIssuedInPeriod = plans.some(plan => plan.issued);
+        const hasPriorEmission = matchingFreqServices.some(s => Boolean(s.lastBilledPeriod));
+        const nextIssueDate = scheduledFuturePlans
+          .map(({ plan }) => (plan.eligible ? plan.issueDate : ""))
+          .filter(Boolean)
+          .sort()[0];
+        const daysUntilNextIssue = nextIssueDate ? diffInCalendarDays(today, nextIssueDate) : undefined;
+        const nextRenewalDate = matchingFreqServices
+          .map((s) => s.nextRenewalDate || "")
+          .filter(Boolean)
+          .sort()[0];
+        const daysUntilNextRenewal = nextRenewalDate ? diffInCalendarDays(today, nextRenewalDate) : undefined;
+        const servicePlanById = new Map(plans.map((entry) => [entry.service.id, entry]));
 
         const freqLabels: Record<string, string> = { mensual: "Mensual", trimestral: "Trimestral", semestral: "Semestral", anual: "Anual" };
         const distinctFreqs = [...new Set(matchingFreqServices.map((s) => freqLabels[s.billingFrequency || "mensual"] || "Mensual"))];
@@ -180,6 +201,18 @@ export function RecurringBillingView({ onOpenInvoiceRide }: RecurringBillingView
           client,
           services: matchingFreqServices,
           billableServices,
+          dueNowServices,
+          dueNowCount: dueNowPlans.length,
+          scheduledFutureCount: scheduledFuturePlans.length,
+          dueNowTotal,
+          scheduledFutureTotal,
+          nextIssueDate,
+          daysUntilNextIssue,
+          nextRenewalDate,
+          daysUntilNextRenewal,
+          anyIssuedInPeriod,
+          hasPriorEmission,
+          servicePlanById,
           nonBillableServices,
           exclusionReasons: plans.filter(p => !p.plan.eligible || p.issued).map(p => ({ id: p.service.id, name: p.service.planName, reason: p.issued ? "Este período ya tiene una nota vigente." : !p.plan.eligible ? p.plan.reason : "" })),
           subtotal,
@@ -243,6 +276,14 @@ export function RecurringBillingView({ onOpenInvoiceRide }: RecurringBillingView
       (sum, r) => sum + r.billableServices.length,
       0
     );
+    const dueNowServices = recurringClientsRows.reduce(
+      (sum, r) => sum + r.dueNowCount,
+      0
+    );
+    const scheduledFutureServices = recurringClientsRows.reduce(
+      (sum, r) => sum + r.scheduledFutureCount,
+      0
+    );
     const totalNonBillableServices = recurringClientsRows.reduce(
       (sum, r) => sum + r.nonBillableServices.length,
       0
@@ -250,6 +291,12 @@ export function RecurringBillingView({ onOpenInvoiceRide }: RecurringBillingView
     const totalPendingAmount = recurringClientsRows
       .filter((r) => !r.alreadyBilledInPeriod)
       .reduce((sum, r) => sum + r.total, 0);
+    const dueNowAmount = recurringClientsRows
+      .filter((r) => !r.alreadyBilledInPeriod)
+      .reduce((sum, r) => sum + r.dueNowTotal, 0);
+    const scheduledFutureAmount = recurringClientsRows
+      .filter((r) => !r.alreadyBilledInPeriod)
+      .reduce((sum, r) => sum + r.scheduledFutureTotal, 0);
 
     const dueSoonCount = clientServices.filter((s) => {
       if ((s.status !== "activo" && s.status !== "por_renovar") || !clients.some(client => client.id === s.clientId && client.status === "activo")) return false;
@@ -260,8 +307,12 @@ export function RecurringBillingView({ onOpenInvoiceRide }: RecurringBillingView
     return {
       totalClients,
       totalBillableServices,
+      dueNowServices,
+      scheduledFutureServices,
       totalNonBillableServices,
       totalPendingAmount: Math.round(totalPendingAmount * 100) / 100,
+      dueNowAmount: Math.round(dueNowAmount * 100) / 100,
+      scheduledFutureAmount: Math.round(scheduledFutureAmount * 100) / 100,
       dueSoonCount,
     };
   }, [recurringClientsRows, clientServices, clients]);
@@ -319,12 +370,17 @@ export function RecurringBillingView({ onOpenInvoiceRide }: RecurringBillingView
   };
 
   const handleEmitBatch = async () => {
-    const pending = recurringClientsRows.filter(row => row.billableServices.length > 0);
-    if (!pending.length) return;
+    // El lote masivo solo emite servicios exigibles hasta hoy (issueDate <= hoy),
+    // nunca anticipa servicios pospago o prepago programados para fechas futuras.
+    const pending = recurringClientsRows.filter(row => row.dueNowServices.length > 0);
+    if (!pending.length) {
+      showError("Sin pendientes hoy", "Todos los servicios exigibles hasta hoy ya están emitidos; los demás están programados para su próxima fecha.");
+      return;
+    }
     try {
       setEmittingBatch(true);
       const run = await startBillingRun(pending.map(row => ({ clientId: row.client.id, month: selectedMonthNum, year: selectedYear,
-        serviceIds: row.billableServices.map(service => service.id), expectedTotal: row.total })));
+        serviceIds: row.dueNowServices.map(service => service.id), expectedTotal: row.dueNowTotal })));
       await resumeBillingRun(run);
     } catch (error) {
       showError("No se inició el lote", error instanceof Error ? error.message : "Revisa los servicios.");
@@ -509,12 +565,23 @@ export function RecurringBillingView({ onOpenInvoiceRide }: RecurringBillingView
           {subView === "lote" && (
             <button
               type="button"
-              disabled={emittingBatch || summaryStats.totalPendingAmount <= 0}
+              disabled={emittingBatch || summaryStats.dueNowServices <= 0}
               onClick={handleEmitBatch}
+              title={
+                summaryStats.dueNowServices > 0
+                  ? `Emitir los ${summaryStats.dueNowServices} servicio(s) exigibles hasta hoy`
+                  : "No hay servicios pendientes por emitir hoy; los demás están programados para su fecha de ciclo"
+              }
               className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#004ac6] hover:bg-[#003da6] disabled:opacity-40 text-white rounded-lg text-xs font-bold shadow-xs transition cursor-pointer"
             >
               <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>{emittingBatch ? `Emitiendo ${batchProgress}` : "Facturar Lote"}</span>
+              <span>
+                {emittingBatch
+                  ? `Emitiendo ${batchProgress}`
+                  : summaryStats.dueNowServices > 0
+                  ? `Facturar Lote (${summaryStats.dueNowServices})`
+                  : "Al día (0 hoy)"}
+              </span>
             </button>
           )}
         </div>
@@ -535,31 +602,41 @@ export function RecurringBillingView({ onOpenInvoiceRide }: RecurringBillingView
           </span>
         </div>
 
-        <div className="bg-white p-3.5 rounded-xl border border-emerald-200 bg-emerald-50/30">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 block">
-            Por emitir
+        <div className={`bg-white p-3.5 rounded-xl border ${summaryStats.dueNowServices > 0 ? "border-amber-200 bg-amber-50/30" : "border-emerald-200 bg-emerald-50/30"}`}>
+          <span className={`text-[10px] font-bold uppercase tracking-wider block ${summaryStats.dueNowServices > 0 ? "text-amber-700" : "text-emerald-700"}`}>
+            Pendientes hoy
           </span>
-          <span className="text-lg font-black text-emerald-700 font-mono">
-            {summaryStats.totalBillableServices}
+          <span className={`text-lg font-black font-mono ${summaryStats.dueNowServices > 0 ? "text-amber-700" : "text-emerald-700"}`}>
+            {summaryStats.dueNowServices}
           </span>
+          {summaryStats.scheduledFutureServices > 0 && (
+            <span className="text-[10px] text-slate-500 block mt-0.5">
+              Programados: {summaryStats.scheduledFutureServices}
+            </span>
+          )}
         </div>
 
-        <div className="bg-white p-3.5 rounded-xl border border-amber-200 bg-amber-50/30">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-amber-700 block">
-            No incluidos
+        <div className="bg-white p-3.5 rounded-xl border border-slate-200 bg-slate-50/40">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+            Enviados / Excluidos
           </span>
-          <span className="text-lg font-black text-amber-700 font-mono">
+          <span className="text-lg font-black text-slate-700 font-mono">
             {summaryStats.totalNonBillableServices}
           </span>
         </div>
 
         <div className="bg-white p-3.5 rounded-xl border border-blue-200 bg-blue-50/30">
           <span className="text-[10px] font-bold uppercase tracking-wider text-[#004ac6] block">
-            Por Facturar
+            Exigible hoy
           </span>
           <span className="text-lg font-black text-[#004ac6] font-mono">
-            ${summaryStats.totalPendingAmount.toFixed(2)}
+            ${summaryStats.dueNowAmount.toFixed(2)}
           </span>
+          {summaryStats.scheduledFutureAmount > 0 && (
+            <span className="text-[10px] text-slate-500 block mt-0.5 font-mono">
+              Programado: ${summaryStats.scheduledFutureAmount.toFixed(2)}
+            </span>
+          )}
         </div>
       </div>
 
@@ -695,17 +772,51 @@ export function RecurringBillingView({ onOpenInvoiceRide }: RecurringBillingView
 
                           <td className="py-3.5 px-3 text-center">
                             {row.alreadyBilledInPeriod ? (
-                              <Badge className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                Facturado
-                              </Badge>
+                              <div className="inline-flex flex-col items-center gap-0.5">
+                                <Badge status="enviado" className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                  Enviado
+                                </Badge>
+                                {row.nextRenewalDate && row.daysUntilNextRenewal !== undefined && row.daysUntilNextRenewal > 0 && (
+                                  <span className="text-[10px] text-slate-500 whitespace-nowrap">
+                                    Próx. {formatShortMonthYearEs(row.nextRenewalDate)} ({row.daysUntilNextRenewal}d)
+                                  </span>
+                                )}
+                              </div>
                             ) : row.billableServices.length === 0 ? (
                               <Badge className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-slate-100 text-slate-500 border border-slate-200">
                                 Revisar período
                               </Badge>
+                            ) : row.dueNowCount === 0 && row.scheduledFutureCount > 0 ? (
+                              <div className="inline-flex flex-col items-center gap-0.5">
+                                <Badge
+                                  status={row.hasPriorEmission || row.anyIssuedInPeriod ? "al dia" : "programado"}
+                                  className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase border whitespace-nowrap ${
+                                    row.hasPriorEmission || row.anyIssuedInPeriod
+                                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                      : "bg-sky-50 text-sky-700 border-sky-200"
+                                  }`}
+                                >
+                                  {row.hasPriorEmission || row.anyIssuedInPeriod
+                                    ? `Al día · ${formatShortMonthYearEs(row.nextIssueDate)}`
+                                    : `Programado · ${formatShortMonthYearEs(row.nextIssueDate)}`}
+                                </Badge>
+                                {row.nextIssueDate && row.daysUntilNextIssue !== undefined && (
+                                  <span className="text-[10px] text-slate-500 whitespace-nowrap">
+                                    Faltan {row.daysUntilNextIssue}d ({formatDateEC(row.nextIssueDate)})
+                                  </span>
+                                )}
+                              </div>
                             ) : (
-                              <Badge className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-amber-50 text-amber-700 border border-amber-200">
-                                Pendiente
-                              </Badge>
+                              <div className="inline-flex flex-col items-center gap-0.5">
+                                <Badge status="pendiente" className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-amber-50 text-amber-700 border border-amber-200 whitespace-nowrap">
+                                  Pendiente hoy
+                                </Badge>
+                                {row.scheduledFutureCount > 0 && (
+                                  <span className="text-[10px] text-slate-500 whitespace-nowrap">
+                                    +{row.scheduledFutureCount} programado(s)
+                                  </span>
+                                )}
+                              </div>
                             )}
                           </td>
 
@@ -737,12 +848,23 @@ export function RecurringBillingView({ onOpenInvoiceRide }: RecurringBillingView
                                 onClick={() =>
                                   handleEmitClientInvoice(row.client.id, row.client.businessName)
                                 }
-                                className="px-3 py-1 rounded-lg bg-[#004ac6] hover:bg-[#003da6] disabled:opacity-40 text-white font-bold text-[11px] transition cursor-pointer"
+                                title={
+                                  row.dueNowCount === 0 && row.scheduledFutureCount > 0 && row.nextIssueDate
+                                    ? `Programado para emitirse el ${formatDateEC(row.nextIssueDate)} (faltan ${row.daysUntilNextIssue}d). Úsalo solo si deseas emitir anticipadamente.`
+                                    : undefined
+                                }
+                                className={`px-3 py-1 rounded-lg disabled:opacity-40 font-bold text-[11px] transition cursor-pointer ${
+                                  row.dueNowCount === 0 && row.scheduledFutureCount > 0 && !row.alreadyBilledInPeriod
+                                    ? "border border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+                                    : "bg-[#004ac6] hover:bg-[#003da6] text-white"
+                                }`}
                               >
                                 {emittingClientId === row.client.id
                                   ? "Emitiendo..."
                                   : row.alreadyBilledInPeriod
                                   ? "Ya emitida"
+                                  : row.dueNowCount === 0 && row.scheduledFutureCount > 0
+                                  ? "Emitir anticipado"
                                   : row.canReissue ? "Volver a emitir" : "Generar Nota Venta"}
                               </button>
 
@@ -808,11 +930,29 @@ export function RecurringBillingView({ onOpenInvoiceRide }: RecurringBillingView
                                     {row.services.map((svc) => {
                                       const billable = isServiceBillable(svc, periodKey);
                                       const price = svc.customPrice ?? svc.basePrice ?? 0;
+                                      const svcPlan = row.servicePlanById.get(svc.id);
+                                      const todayDate = getEcuadorDate();
+                                      const svcIssueDate = svcPlan?.plan.eligible ? svcPlan.plan.issueDate : undefined;
+                                      const svcDaysLeft = svcIssueDate ? diffInCalendarDays(todayDate, svcIssueDate) : undefined;
                                       return (
                                         <tr key={svc.id} className="hover:bg-slate-50/60 transition">
                                           <td className="ui-emphasis py-2.5 px-4 font-bold text-slate-800">
                                             {svc.planName}
-                                            {row.exclusionReasons.filter(reason => reason.id === svc.id).map(reason => <p key={reason.id} className="mt-1 max-w-xs whitespace-normal text-[11px] font-normal text-amber-800">{reason.reason}</p>)}
+                                            {svcPlan?.issued ? (
+                                              <p className="mt-1 max-w-xs whitespace-normal text-[11px] font-medium text-emerald-700">
+                                                Enviado en este período{svc.nextRenewalDate ? ` · Próx. ${formatShortMonthYearEs(svc.nextRenewalDate)}` : ""}.
+                                              </p>
+                                            ) : svcIssueDate && svcIssueDate > todayDate ? (
+                                              <p className="mt-1 max-w-xs whitespace-normal text-[11px] font-medium text-sky-700">
+                                                Programado: emite el {formatDateEC(svcIssueDate)} (faltan {svcDaysLeft}d){svc.lastBilledPeriod ? ` · Últ. enviado: ${formatShortMonthYearEs(svc.lastBilledPeriod)}` : ""}.
+                                              </p>
+                                            ) : svcIssueDate && svcIssueDate <= todayDate ? (
+                                              <p className="mt-1 max-w-xs whitespace-normal text-[11px] font-medium text-amber-800">
+                                                Exigible desde {formatDateEC(svcIssueDate)}.
+                                              </p>
+                                            ) : (
+                                              row.exclusionReasons.filter(reason => reason.id === svc.id).map(reason => <p key={reason.id} className="mt-1 max-w-xs whitespace-normal text-[11px] font-normal text-amber-800">{reason.reason}</p>)
+                                            )}
                                           </td>
                                           <td className="py-2.5 px-3 capitalize text-slate-600">
                                             {svc.billingFrequency || "mensual"}
@@ -943,6 +1083,11 @@ export function RecurringBillingView({ onOpenInvoiceRide }: RecurringBillingView
 
                         <td className="py-3 px-4">
                           <div className="ui-emphasis font-bold text-slate-800">{svc.planName}</div>
+                          {svc.lastBilledPeriod && (
+                            <span className="ui-cell-meta block text-emerald-700">
+                              Últ. enviado: {formatShortMonthYearEs(svc.lastBilledPeriod)}
+                            </span>
+                          )}
                           {(svc.lastNotificationPreparedAt || svc.lastNotificationSentAt) && (
                             <span className="ui-cell-meta block">
                               Aviso preparado: {svc.lastNotificationPreparedAt || svc.lastNotificationSentAt}
