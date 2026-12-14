@@ -7,6 +7,8 @@ import { useApp } from "@/lib/state";
 import { useToast } from "@/lib/toast-context";
 import { ArcotelSubsystem, Client } from "@/types";
 import { sanitizeObjectTexts } from "@/lib/sanitize-text";
+import { emptyConcession } from "@/lib/arcotel-concession";
+import { addMonthsSafely, diffInCalendarDays, getEcuadorDate } from "@/lib/date-utils";
 import { PoliciesList } from "./PoliciesList";
 import { PolicyModal } from "./PolicyModal";
 import { uploadStoredFile } from "@/lib/stored-file-upload";
@@ -36,6 +38,7 @@ interface ArcotelManagerProps {
 export function ArcotelManager({ client, isEmbedded = false }: ArcotelManagerProps = {}) {
   const {
     arcotelConcession,
+    arcotelConcessionsByClient,
     updateArcotelConcession,
     arcotelFiles,
     addArcotelFile,
@@ -57,12 +60,19 @@ export function ArcotelManager({ client, isEmbedded = false }: ArcotelManagerPro
     "sietel_lopam" | "sietel_tarifas" | "sietel_usuarios" | "sietel_calidad" | "sietel_encuestas" | "sietel_capacidades"
   >("sietel_lopam");
 
+  // Ficha de concesión aislada por cliente cuando estamos dentro del perfil del cliente
+  // (nunca hereda el documento global legado para evitar contaminación cruzada entre clientes)
+  const activeConcession = useMemo(
+    () => (client ? arcotelConcessionsByClient[client.id] || emptyConcession(client.id) : arcotelConcession),
+    [client, arcotelConcessionsByClient, arcotelConcession]
+  );
+
   // Concession Form State
-  const [concessionForm, setConcessionForm] = useState(() => sanitizeObjectTexts(arcotelConcession));
+  const [concessionForm, setConcessionForm] = useState(() => sanitizeObjectTexts(activeConcession));
 
   useEffect(() => {
-    setConcessionForm(sanitizeObjectTexts(arcotelConcession));
-  }, [arcotelConcession]);
+    setConcessionForm(sanitizeObjectTexts(activeConcession));
+  }, [activeConcession]);
 
   const [isPolicyModalOpen, setIsPolicyModalOpen] = useState(false);
   const [isAddingCustomField, setIsAddingCustomField] = useState(false);
@@ -96,23 +106,19 @@ export function ArcotelManager({ client, isEmbedded = false }: ArcotelManagerPro
 
   // Calculate Policy reminder countdown
   const policyReminderStatus = useMemo(() => {
-    if (!arcotelConcession.lastPolicyDate) return null;
-    const policyDate = new Date(arcotelConcession.lastPolicyDate);
-    const now = new Date();
-    // One year policy validity by default
-    const expirationDate = new Date(policyDate);
-    expirationDate.setFullYear(expirationDate.getFullYear() + 1);
-
-    const diffDays = Math.ceil((expirationDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
-    const reminderThreshold = arcotelConcession.reminderDays || 30;
+    if (!activeConcession.lastPolicyDate) return null;
+    // One year policy validity by default (Ecuador timezone, calendar-safe)
+    const expirationDate = addMonthsSafely(activeConcession.lastPolicyDate, 12);
+    const diffDays = diffInCalendarDays(getEcuadorDate(), expirationDate);
+    const reminderThreshold = activeConcession.reminderDays || 30;
 
     return {
-      expirationDate: expirationDate.toISOString().split("T")[0],
+      expirationDate,
       daysRemaining: diffDays,
       isReminderTriggered: diffDays <= reminderThreshold,
       isExpired: diffDays <= 0,
     };
-  }, [arcotelConcession]);
+  }, [activeConcession]);
 
   const handleSaveConcession = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -121,8 +127,11 @@ export function ArcotelManager({ client, isEmbedded = false }: ArcotelManagerPro
       return;
     }
     try {
-      await updateArcotelConcession(sanitizeObjectTexts(concessionForm));
-      showSuccess("Concesión Actualizada", "Datos del título habilitante ARCOTEL guardados.");
+      await updateArcotelConcession(
+        sanitizeObjectTexts({ ...concessionForm, ...(client ? { clientId: client.id } : {}) }),
+        client?.id
+      );
+      showSuccess("Concesión Actualizada", client ? `Datos del título habilitante guardados para ${client.businessName}.` : "Datos del título habilitante ARCOTEL guardados.");
     } catch {
       showError("Error", "No se pudieron guardar los datos.");
     }
@@ -265,7 +274,7 @@ export function ArcotelManager({ client, isEmbedded = false }: ArcotelManagerPro
         const rows = clients.map((c) => {
           const srv = clientServices.find((s) => s.clientId === c.id);
           return [
-            `"${arcotelConcession.concessionaireCode}"`,
+            `"${activeConcession.concessionaireCode}"`,
             `"${c.identificationType}"`,
             `"${c.identificationNumber}"`,
             `"${c.businessName}"`,
@@ -294,7 +303,7 @@ export function ArcotelManager({ client, isEmbedded = false }: ArcotelManagerPro
       } else if (transformReportType === "tarifas") {
         const headers = ["CODIGO_CONCESIONARIO", "NOMBRE_PLAN", "TARIFA_REGISTRADA_USD", "MODALIDAD", "TECNOLOGIA"];
         const rows = plans.map((p) => [
-          `"${arcotelConcession.concessionaireCode}"`,
+          `"${activeConcession.concessionaireCode}"`,
           `"${p.name}"`,
           p.defaultPrice.toFixed(2),
           `"${p.billingType}"`,
@@ -312,7 +321,7 @@ export function ArcotelManager({ client, isEmbedded = false }: ArcotelManagerPro
       } else {
         const headers = ["CODIGO_CONCESIONARIO", "NODO_POP", "UBICACION", "PROVEEDORES_TRANSITO", "CAPACIDAD_TOTAL_MBPS"];
         const rows = nodes.map((n) => [
-          `"${arcotelConcession.concessionaireCode}"`,
+          `"${activeConcession.concessionaireCode}"`,
           `"${n.name}"`,
           `"${n.address}"`,
           `"${n.upstreamProvider}"`,
@@ -500,9 +509,9 @@ export function ArcotelManager({ client, isEmbedded = false }: ArcotelManagerPro
                       : "Póliza de Título Habilitante Vigente"}
                   </h4>
                   <p className="text-[11px] opacity-80">
-                    Fecha última póliza: <strong>{arcotelConcession.lastPolicyDate}</strong> • Vencimiento calculado:{" "}
+                    Fecha última póliza: <strong>{activeConcession.lastPolicyDate}</strong> • Vencimiento calculado:{" "}
                     <strong>{policyReminderStatus.expirationDate}</strong> (Plazo alerta:{" "}
-                    {arcotelConcession.reminderDays} días)
+                    {activeConcession.reminderDays} días)
                   </p>
                 </div>
               </div>
@@ -1159,7 +1168,7 @@ export function ArcotelManager({ client, isEmbedded = false }: ArcotelManagerPro
                     </div>
                     {clients.slice(0, 2).map((c) => (
                       <div key={c.id} className="text-emerald-400">
-                        {`"${arcotelConcession.concessionaireCode}","${c.identificationType}","${c.identificationNumber}","${c.businessName}","Pichincha","Quito","${c.sector || "Matriz"}","Internet Dedicado",500,500,"pospago","FIBRA OPTICA GPON","2024-01-15","ACTIVO"`}
+                        {`"${activeConcession.concessionaireCode}","${c.identificationType}","${c.identificationNumber}","${c.businessName}","Pichincha","Quito","${c.sector || "Matriz"}","Internet Dedicado",500,500,"pospago","FIBRA OPTICA GPON","2024-01-15","ACTIVO"`}
                       </div>
                     ))}
                     <div className="text-slate-500 italic">... y {Math.max(0, clients.length - 2)} registros más listos para compilar.</div>
@@ -1169,7 +1178,7 @@ export function ArcotelManager({ client, isEmbedded = false }: ArcotelManagerPro
                     <div className="text-sky-400 font-bold">CODIGO_CONCESIONARIO,NOMBRE_PLAN,TARIFA_REGISTRADA_USD,MODALIDAD,TECNOLOGIA</div>
                     {plans.slice(0, 2).map((p) => (
                       <div key={p.id} className="text-emerald-400">
-                        {`"${arcotelConcession.concessionaireCode}","${p.name}",${p.defaultPrice.toFixed(2)},"${p.billingType}","FIBRA OPTICA"`}
+                        {`"${activeConcession.concessionaireCode}","${p.name}",${p.defaultPrice.toFixed(2)},"${p.billingType}","FIBRA OPTICA"`}
                       </div>
                     ))}
                   </>
@@ -1178,7 +1187,7 @@ export function ArcotelManager({ client, isEmbedded = false }: ArcotelManagerPro
                     <div className="text-sky-400 font-bold">CODIGO_CONCESIONARIO,NODO_POP,UBICACION,PROVEEDORES_TRANSITO,CAPACIDAD_TOTAL_MBPS</div>
                     {nodes.slice(0, 2).map((n) => (
                       <div key={n.id} className="text-emerald-400">
-                        {`"${arcotelConcession.concessionaireCode}","${n.name}","${n.address}","${n.upstreamProvider}",${n.totalCapacityMbps}`}
+                        {`"${activeConcession.concessionaireCode}","${n.name}","${n.address}","${n.upstreamProvider}",${n.totalCapacityMbps}`}
                       </div>
                     ))}
                   </>
@@ -1192,12 +1201,19 @@ export function ArcotelManager({ client, isEmbedded = false }: ArcotelManagerPro
       {/* PESTAÑA 7: POLIZAS DE FIEL CUMPLIMIENTO */}
       {activeTab === "polizas" && (
         <div className="space-y-4">
-          <PoliciesList onOpenNewModal={() => setIsPolicyModalOpen(true)} />
+          <PoliciesList clientId={client?.id} onOpenNewModal={() => setIsPolicyModalOpen(true)} />
         </div>
       )}
 
-      {/* MODAL GLOBAL PARA REGISTRO DE POLIZAS ARCOTEL */}
-      {isPolicyModalOpen && <PolicyModal isOpen={isPolicyModalOpen} onClose={() => setIsPolicyModalOpen(false)} />}
+      {/* MODAL PARA REGISTRO DE POLIZAS ARCOTEL */}
+      {isPolicyModalOpen && (
+        <PolicyModal
+          isOpen={isPolicyModalOpen}
+          onClose={() => setIsPolicyModalOpen(false)}
+          clientId={client?.id}
+          defaultTitleGrantCode={activeConcession.concessionaireCode}
+        />
+      )}
 
       {/* MODAL PARA SUBIR ARCHIVOS REGULATORIOS */}
       {isFileModalOpen && (

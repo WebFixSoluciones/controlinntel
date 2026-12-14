@@ -11,16 +11,18 @@ import { X, ShieldPlus, Check } from "lucide-react";
 interface PolicyModalProps {
   isOpen: boolean;
   onClose: () => void;
+  clientId?: string;
+  defaultTitleGrantCode?: string;
 }
 
-export function PolicyModal({ isOpen, onClose }: PolicyModalProps) {
+export function PolicyModal({ isOpen, onClose, clientId, defaultTitleGrantCode }: PolicyModalProps) {
   const { addPolicy } = useApp();
   const { showError, showSuccess } = useToast();
 
   const [policyNumber, setPolicyNumber] = useState("");
   const [insuranceCompany, setInsuranceCompany] = useState("");
   const [policyType, setPolicyType] = useState<ArcotelPolicy["policyType"]>("fiel_cumplimiento");
-  const [titleGrantCode, setTitleGrantCode] = useState("");
+  const [titleGrantCode, setTitleGrantCode] = useState(defaultTitleGrantCode || "");
   const [startDate, setStartDate] = useState(getEcuadorDate());
   const [expirationDate, setExpirationDate] = useState("");
   const [insuredAmount, setInsuredAmount] = useState<number | "">("");
@@ -58,6 +60,7 @@ export function PolicyModal({ isOpen, onClose }: PolicyModalProps) {
       const status = days < 0 ? "vencida" : days <= 30 ? "por_vencer" : "vigente";
 
       await addPolicy({
+        ...(clientId ? { clientId } : {}),
         policyNumber: policyNumber.trim(),
         insuranceCompany: insuranceCompany.trim(),
         policyType,

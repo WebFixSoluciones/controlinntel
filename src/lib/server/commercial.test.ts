@@ -351,7 +351,7 @@ test("Emitir octubre después de noviembre no retrocede el contrato ni duplica p
   const latest = db.row("clientServices", "svc");
   assert.equal(latest.lastBilledPeriod, "2026-11");
   assert.equal(latest.lastBilledInvoiceId, november.lastBilledInvoiceId);
-  assert.equal(latest.nextRenewalDate, "2026-12-01");
+  assert.equal(latest.nextRenewalDate, "2027-01-01");
   assert.equal(db.list("monthlyCharges").find(charge => charge.invoiceId === october.id).month, 10);
   await assert.rejects(issue(10), /ya fue emitido/);
 });

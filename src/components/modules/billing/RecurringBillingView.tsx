@@ -6,10 +6,10 @@ import { ActionIconButton } from "@/components/ui/ActionIconButton";
 
 import React, { useState, useMemo, useEffect } from "react";
 import { useApp } from "@/lib/state";
-import { calculateLines, isServiceBillable, planManualServicePeriod, validDate } from "@/lib/commercial-core";
+import { calculateLines, getServiceRenewalStatus, isServiceBillable, planManualServicePeriod } from "@/lib/commercial-core";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { diffInCalendarDays, getEcuadorDate } from "@/lib/date-utils";
+import { getEcuadorDate } from "@/lib/date-utils";
 import { api } from "@/lib/api-client";
 import { useToast } from "@/lib/toast-context";
 import { Client, ClientService, ServiceBillingFrequency, ServiceStatus, SriInvoice } from "@/types";
@@ -61,6 +61,7 @@ export function RecurringBillingView({ onOpenInvoiceRide }: RecurringBillingView
   const {
     clients,
     clientServices,
+    inventoryProducts,
     billingInvoices,
     updateClientService,
     setServiceBillingExclusion,
@@ -118,23 +119,8 @@ export function RecurringBillingView({ onOpenInvoiceRide }: RecurringBillingView
     return { byService, cancelledIds };
   }, [billingInvoices, periodKey]);
 
-  // Helper: calculate days until renewal
-  const getRenewalStatus = (nextDate?: string, contractEnd?: string) => {
-    const dates = [nextDate, contractEnd].filter((date): date is string => Boolean(date && validDate(date))).sort();
-    const target = dates[0];
-    if (!target) {
-      return { label: "Sin fecha", tone: "slate" as const, daysLeft: 999 };
-    }
-    const diffDays = diffInCalendarDays(getEcuadorDate(), target);
-
-    if (diffDays < 0) {
-      return { label: `${target === contractEnd ? "Contrato caducado" : "Vencido"} (${Math.abs(diffDays)}d)`, tone: "rose" as const, daysLeft: diffDays };
-    }
-    if (diffDays <= 15) {
-      return { label: `${target === contractEnd ? "Contrato por caducar" : "Por renovar"} (${diffDays}d)`, tone: "amber" as const, daysLeft: diffDays };
-    }
-    return { label: `Al día (${diffDays}d)`, tone: "emerald" as const, daysLeft: diffDays };
-  };
+  // Helper: calculate days until renewal (unified Ecuador TZ & frequency-aware rules)
+  const getRenewalStatus = (svc: ClientService) => getServiceRenewalStatus(svc, getEcuadorDate());
 
   // Group recurring clients with their services
   const recurringClientsRows = useMemo(() => {
@@ -157,7 +143,13 @@ export function RecurringBillingView({ onOpenInvoiceRide }: RecurringBillingView
 
         if (matchingFreqServices.length === 0) return null;
 
-        const plans = matchingFreqServices.map(service => {
+        const plans = matchingFreqServices.map(rawService => {
+          const product = rawService.ivaRate === undefined || rawService.ivaRate === null
+            ? inventoryProducts.find(p => p.id === (rawService.inventoryProductId || rawService.planId))
+            : undefined;
+          const service = product && product.ivaRate !== undefined
+            ? { ...rawService, ivaRate: Number(product.ivaRate) }
+            : rawService;
           const evidence = periodDocuments.byService.get(service.id);
           const legacyBilled = service.lastBilledPeriod === periodKey || (service.billingFrequency === "anual" && service.lastBilledPeriod === String(selectedYear));
           const legacyInvoiceId = service.lastBilledInvoiceId || service.saleInvoiceId;
@@ -171,14 +163,12 @@ export function RecurringBillingView({ onOpenInvoiceRide }: RecurringBillingView
         const eligibleLines = available.flatMap(({ plan }) => plan.eligible ? [plan.line] : []);
         const calculated = eligibleLines.length ? calculateLines(eligibleLines) : { subtotal: 0, ivaTotal: 0, total: 0 };
         const subtotal = calculated.subtotal, iva = calculated.ivaTotal, total = calculated.total;
-        const alreadyBilledInPeriod = plans.every(plan => plan.issued);
+        const relevantPlans = plans.filter(({ plan, issued }) => plan.eligible || issued);
+        const alreadyBilledInPeriod = relevantPlans.length > 0 && relevantPlans.every(plan => plan.issued);
 
-        const hasMonthly = matchingFreqServices.some(
-          (s) => (s.billingFrequency || "mensual") === "mensual"
-        );
-        const hasAnnual = matchingFreqServices.some((s) => s.billingFrequency === "anual");
-        const freqLabel =
-          hasMonthly && hasAnnual ? "Mensual / Anual" : hasAnnual ? "Anual" : "Mensual";
+        const freqLabels: Record<string, string> = { mensual: "Mensual", trimestral: "Trimestral", semestral: "Semestral", anual: "Anual" };
+        const distinctFreqs = [...new Set(matchingFreqServices.map((s) => freqLabels[s.billingFrequency || "mensual"] || "Mensual"))];
+        const freqLabel = distinctFreqs.join(" / ") || "Mensual";
 
         const hasPrepago = matchingFreqServices.some((s) => s.billingType === "prepago");
         const hasPostpago = matchingFreqServices.some((s) => s.billingType === "pospago" || s.billingType === "postpago");
@@ -209,7 +199,7 @@ export function RecurringBillingView({ onOpenInvoiceRide }: RecurringBillingView
         if (!row) return false;
         return matches(...clientSearchFields(row.client), ...row.services.map(service => service.planName));
       });
-  }, [clients, clientServices, frequencyFilter, searchQuery, clientFilter, requestedServices, periodKey, selectedMonthNum, selectedYear, periodDocuments]);
+  }, [clients, clientServices, inventoryProducts, frequencyFilter, searchQuery, clientFilter, requestedServices, periodKey, selectedMonthNum, selectedYear, periodDocuments]);
 
   // All services enriched with client for Renovaciones tab
   const enrichedServices = useMemo(() => {
@@ -218,7 +208,7 @@ export function RecurringBillingView({ onOpenInvoiceRide }: RecurringBillingView
       .filter((s) => s.status !== "retirado")
       .map((svc) => {
         const client = clients.find((c) => c.id === svc.clientId);
-        const renewal = getRenewalStatus(svc.nextRenewalDate, svc.contractEndDate);
+        const renewal = getRenewalStatus(svc);
         const isBillable = isServiceBillable(svc, periodKey);
         return { svc, client, renewal, isBillable };
       })
@@ -233,7 +223,7 @@ export function RecurringBillingView({ onOpenInvoiceRide }: RecurringBillingView
         if (!matches(...clientSearchFields(item.client), item.svc.planName)) return false;
         if (renewalFilter === "por_renovar") {
           return item.client.status === "activo" && (item.svc.status === "activo" || item.svc.status === "por_renovar")
-            && (item.renewal.daysLeft <= 15 || item.svc.status === "por_renovar");
+            && (item.renewal.isExpiringSoon || item.svc.status === "por_renovar");
         }
         if (renewalFilter === "no_facturados") {
           return !item.isBillable;
@@ -263,8 +253,8 @@ export function RecurringBillingView({ onOpenInvoiceRide }: RecurringBillingView
 
     const dueSoonCount = clientServices.filter((s) => {
       if ((s.status !== "activo" && s.status !== "por_renovar") || !clients.some(client => client.id === s.clientId && client.status === "activo")) return false;
-      const ren = getRenewalStatus(s.nextRenewalDate, s.contractEndDate);
-      return ren.daysLeft <= 15 || s.status === "por_renovar";
+      const ren = getRenewalStatus(s);
+      return ren.isExpiringSoon || s.status === "por_renovar";
     }).length;
 
     return {

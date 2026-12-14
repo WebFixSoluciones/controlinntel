@@ -1,4 +1,4 @@
-import { addMonthsSafely, diffInCalendarDays, formatDateEC } from "./date-utils.ts";
+import { addMonthsSafely, diffInCalendarDays, formatDateEC, getEcuadorDate } from "./date-utils.ts";
 import { calculateLineAmounts, roundUnitPrice, inclusiveUnitPrice, roundCurrency } from "./pricing.ts";
 
 export type RecordData = Record<string, any>;
@@ -34,7 +34,145 @@ export function calculateLines(items: RecordData[]) {
 }
 
 const frequencies: Record<string, number> = { mensual: 1, trimestral: 3, semestral: 6, anual: 12 };
+const contractDurationMonths: Record<string, number> = { mensual: 1, trimestral: 3, semestral: 6, anual: 12, bianual: 24 };
 const monthDifference = (a: string, b: string) => (Number(b.slice(0, 4)) - Number(a.slice(0, 4))) * 12 + Number(b.slice(5, 7)) - Number(a.slice(5, 7));
+
+export function frequencyMonths(frequency?: string): number {
+  return frequencies[frequency || "mensual"] || 1;
+}
+
+export function nextRenewalAfterPeriod(service: RecordData, periodEnd: string): string {
+  if (!validDate(periodEnd)) return periodEnd;
+  const prepaid = service.billingType === "prepago";
+  return prepaid ? periodEnd : addMonthsSafely(periodEnd, frequencyMonths(service.billingFrequency));
+}
+
+export function extendContractEndDate(
+  currentEndDate: string,
+  duration: string | undefined,
+  minInclusiveDate: string,
+  fallbackMonths = 12
+): string {
+  if (!validDate(currentEndDate)) return currentEndDate;
+  const stepMonths = (duration && contractDurationMonths[duration]) || fallbackMonths;
+  let extended = currentEndDate;
+  for (let i = 0; i < 24 && extended < minInclusiveDate; i++) {
+    const nextStart = addDays(extended, 1);
+    extended = addDays(addMonthsSafely(nextStart, stepMonths), -1);
+  }
+  return extended;
+}
+
+export function resolveInitialRenewalDate(service: RecordData, firstPeriodEnd: string, today: string): string {
+  if (!validDate(firstPeriodEnd) || !validDate(today)) return firstPeriodEnd;
+  const months = frequencyMonths(service.billingFrequency);
+  const staleCutoff = addMonthsSafely(today, -months);
+  if (firstPeriodEnd >= staleCutoff) return firstPeriodEnd;
+  let candidate = firstPeriodEnd;
+  for (let i = 0; i < 120 && candidate < today; i++) {
+    candidate = addMonthsSafely(candidate, months);
+  }
+  return candidate;
+}
+
+export type ServiceRenewalStatus = {
+  label: string;
+  tone: "rose" | "amber" | "emerald" | "slate";
+  daysLeft: number;
+  isContractExpired?: boolean;
+  isContractExpiringSoon?: boolean;
+  isExpiringSoon: boolean;
+};
+
+export function getServiceRenewalStatus(service: RecordData, today = getEcuadorDate()): ServiceRenewalStatus {
+  const contractEndDate = service.contractEndDate;
+  if (contractEndDate && validDate(contractEndDate) && service.contractDuration !== "indefinido") {
+    const contractDiff = diffInCalendarDays(today, contractEndDate);
+    if (contractDiff < 0) {
+      if (service.autoRenew === true && service.status === "activo") {
+        return {
+          label: `Renovación auto. (${Math.abs(contractDiff)}d)`,
+          tone: "amber",
+          daysLeft: contractDiff,
+          isContractExpired: true,
+          isExpiringSoon: true,
+        };
+      }
+      return {
+        label: `Contrato Caducado (${Math.abs(contractDiff)}d)`,
+        tone: "rose",
+        daysLeft: contractDiff,
+        isContractExpired: true,
+        isExpiringSoon: true,
+      };
+    }
+    if (contractDiff <= 15) {
+      return {
+        label: `Contrato por caducar (${contractDiff}d)`,
+        tone: "amber",
+        daysLeft: contractDiff,
+        isContractExpiringSoon: true,
+        isExpiringSoon: true,
+      };
+    }
+  }
+
+  const nextDate = service.nextRenewalDate;
+  if (!nextDate || !validDate(nextDate)) {
+    return { label: "Sin fecha", tone: "slate", daysLeft: 999, isExpiringSoon: false };
+  }
+
+  const diffDays = diffInCalendarDays(today, nextDate);
+  if (diffDays < 0) {
+    return {
+      label: `Vencido (${Math.abs(diffDays)}d)`,
+      tone: "rose",
+      daysLeft: diffDays,
+      isExpiringSoon: true,
+    };
+  }
+
+  const isMonthly = (service.billingFrequency || "mensual") === "mensual";
+  if (isMonthly) {
+    if (diffDays <= 5) {
+      return {
+        label: diffDays === 0 ? "Cobra hoy" : `Próximo cobro (${diffDays}d)`,
+        tone: "amber",
+        daysLeft: diffDays,
+        isExpiringSoon: true,
+      };
+    }
+    return {
+      label: `Al día (${diffDays}d)`,
+      tone: "emerald",
+      daysLeft: diffDays,
+      isExpiringSoon: false,
+    };
+  }
+
+  if (diffDays <= 15) {
+    return {
+      label: `A punto de caducar (${diffDays}d)`,
+      tone: "amber",
+      daysLeft: diffDays,
+      isExpiringSoon: true,
+    };
+  }
+  if (diffDays <= 30) {
+    return {
+      label: `Por renovar (${diffDays}d)`,
+      tone: "amber",
+      daysLeft: diffDays,
+      isExpiringSoon: false,
+    };
+  }
+  return {
+    label: `Al día (${diffDays}d)`,
+    tone: "emerald",
+    daysLeft: diffDays,
+    isExpiringSoon: false,
+  };
+}
 export function validDate(value: string) {
   return /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) && new Date(value + "T12:00:00Z").toISOString().slice(0, 10) === value;
 }
@@ -71,8 +209,25 @@ function servicePeriod(service: RecordData, month: number, year: number) {
   const periodStart = addMonthsSafely(origin, offset), periodEnd = addMonthsSafely(origin, offset + months);
   if (!isServiceBillable(service, periodStart.slice(0, 7))) return skip("Servicio excluido de este período.");
   if (periodStart < start && !service.firstPeriodPolicy) return skip("Define la política del primer período parcial.");
-  if (service.contractEndDate && periodStart > service.contractEndDate) return skip("Contrato vencido; requiere renovación.");
-  if (service.contractEndDate && periodEnd > addDays(service.contractEndDate, 1)) return skip("El ciclo excede el contrato; requiere ajuste o renovación.");
+  let autoRenewedContractEndDate: string | undefined;
+  if (service.contractEndDate) {
+    const exceedsStart = periodStart > service.contractEndDate;
+    const exceedsEnd = periodEnd > addDays(service.contractEndDate, 1);
+    if (exceedsStart || exceedsEnd) {
+      if (service.autoRenew === true && service.contractDuration !== "indefinido") {
+        const minInclusiveEnd = addDays(periodEnd, -1);
+        autoRenewedContractEndDate = extendContractEndDate(
+          service.contractEndDate,
+          service.contractDuration,
+          minInclusiveEnd,
+          Math.max(12, months)
+        );
+      } else {
+        if (exceedsStart) return skip("Contrato vencido; requiere renovación.");
+        return skip("El ciclo excede el contrato; requiere ajuste o renovación.");
+      }
+    }
+  }
   const prepaid = service.billingType === "prepago";
   const billingStart = periodStart < start ? start : periodStart;
   const issueDate = prepaid ? billingStart : periodEnd;
@@ -90,6 +245,7 @@ function servicePeriod(service: RecordData, month: number, year: number) {
   const ratio = billingStart !== periodStart && service.firstPeriodPolicy === "prorrateo" ? diffInCalendarDays(billingStart, periodEnd) / diffInCalendarDays(periodStart, periodEnd) : 1;
   return { eligible: true as const, serviceId: String(service.id), periodStart, periodEnd, billingStart, issueDate,
     dueDate,noticeDate,
+    ...(autoRenewedContractEndDate ? { autoRenewedContractEndDate } : {}),
     key: `${service.id}_${periodStart}_${periodEnd}`,
     line: { id: `period-${service.id}`, serviceId: service.id, productId: service.inventoryProductId || service.planId,
       sku: service.inventorySku || "SRV", name: service.planName, description: `Período del ${formatDateEC(billingStart)} al ${formatDateEC(addDays(periodEnd, -1))} (${prepaid ? "PREPAGO" : "POSPAGO"})`,

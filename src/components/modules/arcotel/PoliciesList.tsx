@@ -10,11 +10,13 @@ import { Badge } from "@/components/ui/Badge";
 
 interface PoliciesListProps {
   onOpenNewModal: () => void;
+  clientId?: string;
 }
 
-export function PoliciesList({ onOpenNewModal }: PoliciesListProps) {
+export function PoliciesList({ onOpenNewModal, clientId }: PoliciesListProps) {
   const { policies, deletePolicy } = useApp();
   const { showConfirm, showSuccess, showError } = useToast();
+  const visiblePolicies = clientId ? policies.filter((p) => p.clientId === clientId) : policies;
 
   return (
     <div className="space-y-6">
@@ -50,13 +52,13 @@ export function PoliciesList({ onOpenNewModal }: PoliciesListProps) {
             </tr>
           </thead>
           <tbody className="divide-y divide-[#f1f5f9] text-[#0b1c30]">
-            {policies.length === 0 ? (
+            {visiblePolicies.length === 0 ? (
               <tr>
                 <td colSpan={7} className="px-5 py-10 text-center text-xs italic text-[#737686]">
-                  No hay pólizas registradas aún. Usa “Registrar Póliza” para añadir la primera.
+                  No hay pólizas registradas aún{clientId ? " para este cliente" : ""}. Usa “Registrar Póliza” para añadir la primera.
                 </td>
               </tr>
-            ) : policies.map((p) => {
+            ) : visiblePolicies.map((p) => {
               const daysLeft = diffInCalendarDays(getEcuadorDate(), p.expirationDate);
               const dynamicStatus: "vencida" | "por_vencer" | "vigente" =
                 daysLeft < 0 ? "vencida" : daysLeft <= 30 ? "por_vencer" : "vigente";

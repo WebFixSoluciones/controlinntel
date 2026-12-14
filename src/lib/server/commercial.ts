@@ -4,7 +4,7 @@ import type { UserProfile } from "@/types";
 import { adminServices } from "./admin.ts";
 import { HttpError, requirePermission } from "./security.ts";
 import { digest, recordOperation, type Effect } from "./operation-log.ts";
-import { calculateLines, cents, money, chargeBalance, planManualServicePeriod, scheduledServicePeriods, paymentDueOnIssue, serviceBillingStart, initialServicePeriod, isServiceBillable, validDate, CommercialValidationError, type EligibleServicePeriod, type RecordData as Row } from "../commercial-core.ts";
+import { calculateLines, cents, money, chargeBalance, planManualServicePeriod, scheduledServicePeriods, paymentDueOnIssue, serviceBillingStart, initialServicePeriod, isServiceBillable, nextRenewalAfterPeriod, resolveInitialRenewalDate, validDate, CommercialValidationError, type EligibleServicePeriod, type RecordData as Row } from "../commercial-core.ts";
 import { roundUnitPrice } from "../pricing.ts";
 import { canCreateSalesClient } from "../sales-workspace.ts";
 import { getEcuadorDate } from "../date-utils.ts";
@@ -127,6 +127,19 @@ async function advanceMovement(c: Context, advance: Row) {
     throw new HttpError(409, "Este saldo proviene de otro cobro o requiere conciliación. Corrige el cobro de origen; no se modificó el saldo bancario.");
   }
   return movement;
+}
+
+async function hydrateServiceForBilling(c: Context, service: Row): Promise<Row> {
+  if (service.ivaRate !== undefined && service.ivaRate !== null && Number.isFinite(Number(service.ivaRate))) {
+    return service;
+  }
+  const refId = String(service.inventoryProductId || service.planId || "");
+  if (!refId) return service;
+  const product = await c.get("inventoryProducts", refId, false);
+  if (product.id && product.ivaRate !== undefined && product.ivaRate !== null) {
+    return { ...service, ivaRate: Number(product.ivaRate) };
+  }
+  return service;
 }
 
 async function billingPeriodState(c: Context, service: Row, plan: EligibleServicePeriod) {
@@ -256,15 +269,15 @@ async function issueSale(c: Context, input: Row) {
       item.costKindSnapshot = product.tracksStock && product.type !== "servicio" ? "inventario" : "referencia";
     }
     if(!product.id && !item.serviceId) throw new HttpError(400,"Artículo inexistente.");
-    if(product.status==="inactivo") throw new HttpError(400,"Artículo inactivo.");
+    if(product.status==="inactivo" && !item.serviceId) throw new HttpError(400,"Artículo inactivo.");
     if (isDraft && item.serviceId) {
-      const service = await c.get("clientServices", item.serviceId);
+      const service = await hydrateServiceForBilling(c, await c.get("clientServices", item.serviceId));
       if (service.clientId !== client.id) throw new HttpError(400, "El servicio no pertenece al cliente.");
       if (!canUser(c.user, "ventas", "canEditPrices") && (roundUnitPrice(item.unitPrice) !== roundUnitPrice(service.customPrice ?? service.basePrice) || Number(item.ivaRate) !== Number(service.ivaRate))) throw new HttpError(403, "No tienes permiso para modificar la tarifa del servicio en el borrador.");
     }
     if (!item.serviceId && !canUser(c.user, "ventas", "canEditPrices") && (!product.id || roundUnitPrice(item.unitPrice) !== roundUnitPrice(product.salePrice) || Number(item.ivaRate) !== Number(product.ivaRate))) throw new HttpError(403, "No tienes permiso para modificar los precios del catálogo.");
     if(!isDraft&&item.serviceId){
-      const service=await c.get("clientServices",item.serviceId);
+      const service = await hydrateServiceForBilling(c, await c.get("clientServices", item.serviceId));
       if(service.clientId!==client.id||!item.periodStart||!item.periodEnd)throw new HttpError(400,"El período o servicio no pertenece al cliente.");
       const plan=planManualServicePeriod(service,Number(String(item.periodStart).slice(5,7)),Number(String(item.periodStart).slice(0,4)));
       if(!plan.eligible)throw new HttpError(409,plan.reason);
@@ -276,8 +289,12 @@ async function issueSale(c: Context, input: Row) {
       c.put("billingPeriods",{id:plan.key,serviceId:service.id,clientId:client.id,periodStart:plan.periodStart,periodEnd:plan.periodEnd,invoiceId:id,status:"issued",previousInvoiceIds});
       const latest=String(service.lastBilledPeriod||"")<=plan.periodStart.slice(0,7);
       const replaceLink = !service.saleInvoiceId || (state === "cancelled" && service.saleInvoiceId === invoiceId);
-      const nextRenewalDate = String(service.nextRenewalDate || "") > plan.periodEnd ? service.nextRenewalDate : plan.periodEnd;
-      c.put("clientServices",{...service,saleStatus:"emitida",saleInvoiceId:replaceLink?id:service.saleInvoiceId,saleDocNumber:replaceLink?documentNumber:service.saleDocNumber,...(latest?{lastBilledPeriod:plan.periodStart.slice(0,7),lastBilledInvoiceId:id,nextRenewalDate}:{})});
+      const computedNextRenewal = nextRenewalAfterPeriod(service, plan.periodEnd);
+      const nextRenewalDate = String(service.nextRenewalDate || "") > computedNextRenewal ? service.nextRenewalDate : computedNextRenewal;
+      const extendedContractEnd = plan.autoRenewedContractEndDate && (!service.contractEndDate || plan.autoRenewedContractEndDate > service.contractEndDate)
+        ? plan.autoRenewedContractEndDate
+        : undefined;
+      c.put("clientServices",{...service,saleStatus:"emitida",saleInvoiceId:replaceLink?id:service.saleInvoiceId,saleDocNumber:replaceLink?documentNumber:service.saleDocNumber,...(extendedContractEnd ? { contractEndDate: extendedContractEnd } : {}),...(latest?{lastBilledPeriod:plan.periodStart.slice(0,7),lastBilledInvoiceId:id,nextRenewalDate}:{})});
     }
     if(isDraft || !product.tracksStock || product.type==="servicio") continue;
     const wh=await c.get("inventoryWarehouses",input.warehouseId), qty=Number(item.quantity), available=Number(product.stockByWarehouse?.[wh.id]||0);
@@ -367,8 +384,17 @@ async function cancelSalePeriods(c: Context, invoice: Row) {
         break;
       }
     }
+    let rolledBackRenewal: string | undefined = service.nextRenewalDate;
+    if (service.lastBilledInvoiceId === invoice.id) {
+      if (latestPeriod?.periodEnd && validDate(latestPeriod.periodEnd)) {
+        rolledBackRenewal = nextRenewalAfterPeriod(service, latestPeriod.periodEnd);
+      } else {
+        const initial = initialServicePeriod(service);
+        rolledBackRenewal = initial.eligible ? resolveInitialRenewalDate(service, initial.periodEnd, c.today) : period.periodStart;
+      }
+    }
     c.put("clientServices", { ...service,
-      ...(service.lastBilledInvoiceId === invoice.id ? { lastBilledInvoiceId: latest?.id, lastBilledPeriod: latestPeriod?.periodStart.slice(0, 7) } : {}),
+      ...(service.lastBilledInvoiceId === invoice.id ? { lastBilledInvoiceId: latest?.id, lastBilledPeriod: latestPeriod?.periodStart.slice(0, 7), nextRenewalDate: rolledBackRenewal } : {}),
       ...(service.saleInvoiceId === invoice.id ? { saleInvoiceId: latest?.id, saleDocNumber: latest?.documentNumber, saleStatus: latest ? "emitida" : "pendiente_venta" } : {}),
     });
   }
@@ -561,7 +587,10 @@ async function execute(c:Context, action:CommercialCommand["action"], data:Row):
       const client=await c.get("clients",source.clientId);
       if(client.status==="retirado")throw new HttpError(400,"Cliente retirado.");
       const product=await c.get("inventoryProducts",String(source.inventoryProductId||source.planId),false), plan=await c.get("plans",String(source.planId),false);
-      if(!plan.id&&(!product.id||product.type!=="servicio"||product.status==="inactivo")) throw new HttpError(400,"Selecciona un servicio o plan vigente del catálogo.");
+      const catalogChanged = action === "assignService"
+        || String(source.inventoryProductId || "") !== String(old.inventoryProductId || "")
+        || String(source.planId || "") !== String(old.planId || "");
+      if(!plan.id&&(!product.id||product.type!=="servicio"||(catalogChanged&&product.status==="inactivo"))) throw new HttpError(400,"Selecciona un servicio o plan vigente del catálogo.");
       if(source.nodeId) await c.get("nodes",source.nodeId);
       const price=source.customPrice??product.salePrice??plan.defaultPrice;
       const rate=source.ivaRate??product.ivaRate;
@@ -580,7 +609,7 @@ async function execute(c:Context, action:CommercialCommand["action"], data:Row):
       }
       const firstPeriod = initialServicePeriod(service);
       const scheduleChanged = action === "assignService" || service.billingPeriodStartDate !== serviceBillingStart(old)
-        || ["billingFrequency", "cycleAnchor", "firstPeriodPolicy"].some(key => service[key] !== old[key]);
+        || ["billingFrequency", "billingType", "cycleAnchor", "firstPeriodPolicy"].some(key => service[key] !== old[key]);
       if (scheduleChanged) {
         const validation = initialServicePeriod({ ...service, status: "activo", isBillableInCurrentCycle: true, excludedBillingMonths: [] });
         if (!validation.eligible) throw new HttpError(400, validation.reason);
@@ -591,7 +620,9 @@ async function execute(c:Context, action:CommercialCommand["action"], data:Row):
           item.serviceId === old.id && item.periodEnd > service.billingPeriodStartDate);
         if (overlapping) throw new HttpError(409, "El nuevo inicio se cruza con un período ya emitido. Elige una fecha posterior al último período facturado.");
       }
-      if (scheduleChanged && !old.lastBilledPeriod && firstPeriod.eligible) service.nextRenewalDate = firstPeriod.periodEnd;
+      if (scheduleChanged && !old.lastBilledPeriod && firstPeriod.eligible) {
+        service.nextRenewalDate = resolveInitialRenewalDate(service, firstPeriod.periodEnd, c.today);
+      }
       if(service.billingDay && (!Number.isInteger(service.billingDay)||service.billingDay<1||service.billingDay>31))throw new HttpError(400,"Día de cobro inválido.");
       const services=await c.list("clientServices","clientId",client.id);
       c.put("clientServices",service);
@@ -723,7 +754,7 @@ async function execute(c:Context, action:CommercialCommand["action"], data:Row):
       await c.clientBalance(old.clientId);return updated;
     }
     case "reconcileRecurringPeriod": {
-      const service = await c.get("clientServices", data.serviceId);
+      const service = await hydrateServiceForBilling(c, await c.get("clientServices", data.serviceId));
       if (typeof data.periodStart !== "string" || !validDate(data.periodStart)) throw new HttpError(400, "Período inválido.");
       const [year, month] = data.periodStart.split("-").map(Number);
       const plan = planManualServicePeriod({ ...service, isBillableInCurrentCycle: true, excludedBillingMonths: [] }, month, year);
@@ -743,8 +774,13 @@ async function execute(c:Context, action:CommercialCommand["action"], data:Row):
         periodEnd: plan.periodEnd, invoiceId: note.id, status: "issued", legacyItemIndex: itemIndex, reconciledBy: c.user.uid, reconciledAt: new Date().toISOString() });
       const period = plan.periodStart.slice(0, 7);
       if (!service.lastBilledPeriod || service.lastBilledPeriod <= period) {
+        const computedNextRenewal = nextRenewalAfterPeriod(service, plan.periodEnd);
+        const extendedContractEnd = plan.autoRenewedContractEndDate && (!service.contractEndDate || plan.autoRenewedContractEndDate > service.contractEndDate)
+          ? plan.autoRenewedContractEndDate
+          : undefined;
         c.put("clientServices", { ...service, lastBilledPeriod: period, lastBilledInvoiceId: note.id,
-          nextRenewalDate: String(service.nextRenewalDate || "") > plan.periodEnd ? service.nextRenewalDate : plan.periodEnd });
+          ...(extendedContractEnd ? { contractEndDate: extendedContractEnd } : {}),
+          nextRenewalDate: String(service.nextRenewalDate || "") > computedNextRenewal ? service.nextRenewalDate : computedNextRenewal });
       }
       return { invoiceId: note.id, periodStart: plan.periodStart };
     }
@@ -757,7 +793,8 @@ async function execute(c:Context, action:CommercialCommand["action"], data:Row):
       if(selected.length!==new Set(data.serviceIds).size) throw new HttpError(400,"La selección contiene servicios de otro cliente o inexistentes.");
       const notes = await c.list("billingInvoices", "clientId", client.id);
       const eligible: EligibleServicePeriod[] = [];
-      for(const service of selected) {
+      for(const rawService of selected) {
+        const service = await hydrateServiceForBilling(c, rawService);
         const plan = planManualServicePeriod(service, data.month, data.year);
         if(!plan.eligible) throw new HttpError(409,plan.reason);
         const evidence = await recurringPeriodEvidence(c, notes, service, plan, c.today);
@@ -1011,8 +1048,9 @@ async function scheduledClientPeriods(c: Context, clientId: string, date: string
   if (client.status !== "activo") return [];
   const services = await c.list("clientServices", "clientId", clientId);
   const notes = await c.list("billingInvoices", "clientId", clientId);
-  return (await Promise.all(services.map(async service => {
-    if (service.status !== "activo") return [];
+  return (await Promise.all(services.map(async rawService => {
+    if (rawService.status !== "activo") return [];
+    const service = await hydrateServiceForBilling(c, rawService);
     const identity = { clientId, clientName: String(client.businessName || ""), serviceId: String(service.id), serviceName: String(service.planName || "") };
     let periods: EligibleServicePeriod[];
     try {

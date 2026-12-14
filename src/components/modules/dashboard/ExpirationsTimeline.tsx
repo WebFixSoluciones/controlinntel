@@ -12,10 +12,13 @@ export function ExpirationsTimeline() {
   const [activeTab, setActiveTab] = useState<"arcotel" | "hosting">("hosting");
   const today = getEcuadorDate();
 
-  // Integración de servicios anuales, hosting y dominios desde la ficha del cliente
+  // Integración de servicios anuales, hosting y dominios activos desde la ficha del cliente
   const clientServiceExpirations = useMemo(() => {
     return clientServices
       .filter((s) => {
+        if (s.status !== "activo" && s.status !== "por_renovar") return false;
+        const client = clients.find((c) => c.id === s.clientId);
+        if (!client || client.status === "retirado") return false;
         const isAnnualOrHosting =
           s.serviceCategory === "hosting" ||
           s.serviceCategory === "dominio" ||
@@ -25,7 +28,11 @@ export function ExpirationsTimeline() {
         return isAnnualOrHosting && (s.nextRenewalDate || s.contractEndDate);
       })
       .map((s) => {
-        const targetDate = s.nextRenewalDate || s.contractEndDate || today;
+        const hasContractEnd = Boolean(s.contractEndDate && s.contractDuration !== "indefinido");
+        const targetDate =
+          hasContractEnd && s.nextRenewalDate
+            ? (s.contractEndDate! < s.nextRenewalDate ? s.contractEndDate! : s.nextRenewalDate)
+            : (s.nextRenewalDate || s.contractEndDate || today);
         const days = diffInCalendarDays(today, targetDate);
         const client = clients.find((c) => c.id === s.clientId);
         const serviceType: "hosting" | "dominio" =
@@ -165,30 +172,44 @@ export function ExpirationsTimeline() {
                 Sin pólizas pendientes.
               </p>
             ) : (
-              policies.slice(0, 2).map((p, index) => {
-                const isWarning = index === 0 || p.status === "por_vencer";
-                return (
-                  <div
-                    key={p.id}
-                    className="p-2.5 rounded-xl bg-[#f8f9ff] border border-[#e2e8f0] flex items-center justify-between gap-3 text-xs"
-                  >
-                    <div>
-                      <span className="font-bold text-[#0b1c30] block">{p.policyNumber}</span>
-                      <span className="text-[11px] text-[#737686] block">{p.insuranceCompany}</span>
-                    </div>
-
-                    <Badge
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                        isWarning
-                          ? "bg-amber-50 text-amber-800 border border-amber-200"
-                          : "bg-emerald-50 text-emerald-800 border border-emerald-200"
-                      }`}
+              policies
+                .map((p) => {
+                  const daysLeft = p.expirationDate ? diffInCalendarDays(today, p.expirationDate) : 999;
+                  const client = p.clientId ? clients.find((c) => c.id === p.clientId) : undefined;
+                  return { p, daysLeft, client };
+                })
+                .filter((item) => !item.client || item.client.status !== "retirado")
+                .sort((a, b) => a.daysLeft - b.daysLeft)
+                .slice(0, 4)
+                .map(({ p, daysLeft, client }) => {
+                  const isExpired = daysLeft < 0;
+                  const isWarning = daysLeft >= 0 && daysLeft <= 30;
+                  return (
+                    <div
+                      key={p.id}
+                      className="p-2.5 rounded-xl bg-[#f8f9ff] border border-[#e2e8f0] flex items-center justify-between gap-3 text-xs"
                     >
-                      {isWarning ? "Por Vencer" : "Vigente"}
-                    </Badge>
-                  </div>
-                );
-              })
+                      <div className="min-w-0 flex-1">
+                        <span className="font-bold text-[#0b1c30] block truncate">{p.policyNumber}</span>
+                        <span className="text-[11px] text-[#737686] block truncate">
+                          {client ? `${client.businessName} · ` : ""}{p.insuranceCompany}
+                        </span>
+                      </div>
+
+                      <Badge
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                          isExpired
+                            ? "bg-rose-50 text-rose-800 border border-rose-200"
+                            : isWarning
+                            ? "bg-amber-50 text-amber-800 border border-amber-200"
+                            : "bg-emerald-50 text-emerald-800 border border-emerald-200"
+                        }`}
+                      >
+                        {isExpired ? "Vencida" : isWarning ? "Por Vencer" : "Vigente"}
+                      </Badge>
+                    </div>
+                  );
+                })
             )}
           </div>
         )}

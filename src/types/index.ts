@@ -205,6 +205,7 @@ export interface Plan {
 
 export interface ArcotelPolicy {
   id: string;
+  clientId?: string;
   policyNumber: string;
   insuranceCompany: string;
   policyType: "fiel_cumplimiento" | "responsabilidad_civil" | "buen_uso_anticipo";
@@ -314,6 +315,7 @@ export interface NodeLocation {
 }
 
 export interface ArcotelConcessionInfo {
+  clientId?: string;
   titleName: string;
   titleDate: string;
   concessionaireCode: string;

@@ -22,6 +22,7 @@ import type { TicketDepartmentRecord } from "@/types";
 import type { UserRoleTemplate } from "@/types";
 import { administrationProfile, resolveAssignedRole, normalizedRole } from "../role-access.ts";
 import { canUseSalesWorkspace, fiscalQuoteLookupFields, salesLookupFields, salesLookupRow } from "../sales-workspace.ts";
+import { isArcotelConcessionDocId } from "../arcotel-concession.ts";
 
 const now = () => new Date().toISOString();
 function nodeServicePassword(service?: DocumentData): string {
@@ -116,7 +117,7 @@ export async function snapshot(user: UserProfile, database?: Firestore) {
 }
 export async function save(user:UserProfile, entity:Entity, input:DocumentData, id?:string, version?:number, database?: Firestore, ticketCreationId?: string) {
   if (entity === "userRoleTemplates") throw new HttpError(400, "Administra los roles desde Roles y permisos.");
-  if (entity === "systemConfig" && id === "arcotelConcession") { if (!canRoleAction(user,"arcotel","canManageRegulatoryData")) throw new HttpError(403,"No tienes permiso para editar la concesión."); } else requireEntityWriteAccess(user, entity, "save");
+  if (entity === "systemConfig" && isArcotelConcessionDocId(id)) { if (!canRoleAction(user,"arcotel","canManageRegulatoryData")) throw new HttpError(403,"No tienes permiso para editar la concesión."); } else requireEntityWriteAccess(user, entity, "save");
   const permission=collectionPermissions[entity];
   if (!permission || !schemas[entity]) throw new HttpError(400,"Colección no editable.");
   if (entity !== "documentTemplates" && entity !== "sriCompanyConfig") requirePermission(user,permission);

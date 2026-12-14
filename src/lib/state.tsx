@@ -9,7 +9,7 @@ import type { ExpenseCategory } from "./expense-categories";
 import { LoginScreen } from "@/components/auth/LoginScreen";
 import { ModalFocusGuard } from "@/components/layout/ModalFocusGuard";
 import { BackButton } from "@/components/ui/BackButton";
-import { normalizeConcession } from "./arcotel-concession";
+import { concessionDocId, emptyConcession, extractClientConcessions, normalizeConcession } from "./arcotel-concession";
 import {
   Client,
   ClientService,
@@ -122,8 +122,8 @@ import { DEFAULT_INNTEL_SRI_CONFIG } from "./sri-service";
 import { api } from "./api-client";
 import type { SriRequest, SriSubmission, FiscalKind } from "./server/sri-documents";
 import type { SriFiscalEvidence } from "@/types";
-import { getEcuadorDate, addMonthsSafely, calculateContractEndDate } from "./date-utils";
-import { calculateLines, planServicePeriod } from "./commercial-core";
+import { getEcuadorDate, addMonthsSafely, diffInCalendarDays } from "./date-utils";
+import { calculateLines, extendContractEndDate, frequencyMonths, planManualServicePeriod } from "./commercial-core";
 import { resolveTicketDepartments } from "./ticket-departments";
 import type { TicketDepartmentRecord, UserRoleTemplate } from "@/types";
 import { sanitizeObjectTexts } from "./sanitize-text";
@@ -233,7 +233,8 @@ interface AppContextType {
   deleteNode: (id: string) => Promise<void>;
 
   arcotelConcession: ArcotelConcessionInfo;
-  updateArcotelConcession: (updates: Partial<ArcotelConcessionInfo>) => Promise<void>;
+  arcotelConcessionsByClient: Record<string, ArcotelConcessionInfo>;
+  updateArcotelConcession: (updates: Partial<ArcotelConcessionInfo>, clientId?: string) => Promise<void>;
 
   arcotelFiles: ArcotelPeriodicFile[];
   addArcotelFile: (file: Omit<ArcotelPeriodicFile, "id" | "uploadedAt">) => Promise<void>;
@@ -492,6 +493,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [clientVaultItems, setClientVaultItems] = useState<ClientVaultItem[]>(INITIAL_CLIENT_VAULT);
   const [clientContracts, setClientContracts] = useState<ClientContractInfo[]>(INITIAL_CONTRACTS);
   const [arcotelConcession, setArcotelConcession] = useState<ArcotelConcessionInfo>(() => sanitizeObjectTexts(INITIAL_CONCESSION_INFO));
+  const [arcotelConcessionsByClient, setArcotelConcessionsByClient] = useState<Record<string, ArcotelConcessionInfo>>({});
   const [arcotelFiles, setArcotelFiles] = useState<ArcotelPeriodicFile[]>(INITIAL_ARCOTEL_FILES);
   const [clientDocuments, setClientDocuments] = useState<ClientDocumentFile[]>(INITIAL_CLIENT_DOCUMENTS);
 
@@ -782,6 +784,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (serverSnapshot.sriCompanyConfig?.[0]) setSriCompanyConfig(serverSnapshot.sriCompanyConfig[0]);
     const concession = serverSnapshot.systemConfig?.find((row: any) => row.id === "arcotelConcession");
     setArcotelConcession(normalizeConcession(concession));
+    setArcotelConcessionsByClient(extractClientConcessions(serverSnapshot.systemConfig));
     setLoadError("");
     setDataReady(true);
   }, []);
@@ -1402,18 +1405,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const target = clientServices.find((s) => s.id === id);
     if (!target) return;
 
-    const baseDate = target.nextRenewalDate || getEcuadorDate();
-    let monthsToAdd = 1;
-    if (target.billingFrequency === "anual") monthsToAdd = 12;
-    else if (target.billingFrequency === "semestral") monthsToAdd = 6;
-    else if (target.billingFrequency === "trimestral") monthsToAdd = 3;
+    const today = getEcuadorDate();
+    const monthsToAdd = frequencyMonths(target.billingFrequency);
+    let nextRenewalDate = addMonthsSafely(target.nextRenewalDate || today, monthsToAdd);
+    for (let i = 0; i < 60 && nextRenewalDate <= today; i++) {
+      nextRenewalDate = addMonthsSafely(nextRenewalDate, monthsToAdd);
+    }
 
-    const nextRenewalDate = addMonthsSafely(baseDate, monthsToAdd);
-
-    // Si el contrato tenía fecha de fin y ya venció o se renueva el contrato completo:
     let newContractEndDate = target.contractEndDate;
-    if (target.contractEndDate && target.contractEndDate <= getEcuadorDate() && target.contractDuration && target.contractDuration !== "indefinido") {
-      newContractEndDate = calculateContractEndDate(getEcuadorDate(), target.contractDuration);
+    if (target.contractEndDate && target.contractDuration !== "indefinido") {
+      const daysToContractEnd = diffInCalendarDays(today, target.contractEndDate);
+      if (daysToContractEnd <= 30 || target.contractEndDate < nextRenewalDate) {
+        const minTarget = nextRenewalDate > today ? nextRenewalDate : today;
+        newContractEndDate = target.contractDuration
+          ? extendContractEndDate(target.contractEndDate, target.contractDuration, minTarget, Math.max(12, monthsToAdd))
+          : extendContractEndDate(target.contractEndDate, undefined, minTarget, Math.max(12, monthsToAdd));
+      }
     }
 
     await updateClientService(id, {
@@ -1486,9 +1493,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setNodes((prev) => prev.filter((n) => n.id !== id));
   };
 
-  const updateArcotelConcession = async (updates: Partial<ArcotelConcessionInfo>) => {
-    await syncToFirestore("systemConfig", "arcotelConcession", { ...arcotelConcession, ...updates });
-    setArcotelConcession((prev) => sanitizeObjectTexts({ ...prev, ...updates }));
+  const updateArcotelConcession = async (updates: Partial<ArcotelConcessionInfo>, clientId?: string) => {
+    const targetClientId = clientId || updates.clientId;
+    if (targetClientId) {
+      const current = arcotelConcessionsByClient[targetClientId] || emptyConcession(targetClientId);
+      const next = sanitizeObjectTexts({ ...current, ...updates, clientId: targetClientId });
+      await syncToFirestore("systemConfig", concessionDocId(targetClientId), next);
+      setArcotelConcessionsByClient((prev) => ({ ...prev, [targetClientId]: next }));
+      return;
+    }
+    const next = sanitizeObjectTexts({ ...arcotelConcession, ...updates });
+    await syncToFirestore("systemConfig", "arcotelConcession", next);
+    setArcotelConcession(next);
   };
 
   const addArcotelFile = async (fileData: Omit<ArcotelPeriodicFile, "id" | "uploadedAt">) => {
@@ -1777,8 +1793,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     clientId: string, month: number, year: number, serviceIds?: string[]
   ): Promise<SriInvoice | null> => {
     if (!serviceIds?.length) throw new Error("Selecciona los servicios del período antes de emitir.");
-    const selected = clientServices.filter(s => serviceIds.includes(s.id));
-    const plans = selected.map(s => planServicePeriod(s, month, year, getEcuadorDate()));
+    const selected = clientServices.filter(s => serviceIds.includes(s.id)).map(s => {
+      if (s.ivaRate !== undefined && s.ivaRate !== null && Number.isFinite(Number(s.ivaRate))) return s;
+      const product = inventoryProducts.find(p => p.id === (s.inventoryProductId || s.planId));
+      return product && product.ivaRate !== undefined ? { ...s, ivaRate: Number(product.ivaRate) } : s;
+    });
+    const plans = selected.map(s => planManualServicePeriod(s, month, year));
     const lines = plans.flatMap(p => p.eligible ? [p.line] : []);
     if (lines.length !== selected.length) throw new Error("Hay servicios no elegibles. Revisa la vista previa.");
     return runCommercial<SriInvoice>("recur", { clientId, month, year, serviceIds, expectedTotal: calculateLines(lines).total });
@@ -2066,6 +2086,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           updateNode,
           deleteNode,
           arcotelConcession,
+          arcotelConcessionsByClient,
           updateArcotelConcession,
           arcotelFiles,
           addArcotelFile,

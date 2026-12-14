@@ -20,10 +20,9 @@ import { canAccessRoute, canAccessSubmodule, canUser, canViewClientServicePart }
 import { useApp } from "@/lib/state";
 import { useToast } from "@/lib/toast-context";
 import { safeNumber } from "@/lib/print-service";
-import { addDays, calculateLines, previewScheduledService, initialServicePeriod, isServiceBillable, serviceBillingStart, validDate } from "@/lib/commercial-core";
+import { addDays, calculateLines, getServiceRenewalStatus, previewScheduledService, initialServicePeriod, isServiceBillable, resolveInitialRenewalDate, serviceBillingStart, validDate } from "@/lib/commercial-core";
 import {
   getEcuadorDate,
-  diffInCalendarDays,
   formatDateEC,
   calculateContractEndDate,
   calculateNextRenewalDate,
@@ -263,70 +262,7 @@ export function ClientContractTab({ client }: { client: Client }) {
     }
   };
 
-  // Helper: cálculo preciso de días hasta renovación o caducidad del contrato
-  const getRenewalStatus = (nextDate?: string, contractEndDate?: string) => {
-    const today = getEcuadorDate();
-
-    // 1. Verificar si el contrato completo ya expiró o está a punto de caducar
-    if (contractEndDate) {
-      const contractDiff = diffInCalendarDays(today, contractEndDate);
-      if (contractDiff < 0) {
-        return {
-          label: `Contrato caducado (${Math.abs(contractDiff)}d)`,
-          tone: "rose" as const,
-          daysLeft: contractDiff,
-          isContractExpired: true,
-          isExpiringSoon: true,
-        };
-      }
-      if (contractDiff <= 15) {
-        return {
-          label: `Contrato por caducar (${contractDiff}d)`,
-          tone: "amber" as const,
-          daysLeft: contractDiff,
-          isContractExpiringSoon: true,
-          isExpiringSoon: true,
-        };
-      }
-    }
-
-    // 2. Verificar fecha de próximo cobro / ciclo
-    if (!nextDate) {
-      return { label: "Sin fecha", tone: "slate" as const, daysLeft: 999, isExpiringSoon: false };
-    }
-    const diffDays = diffInCalendarDays(today, nextDate);
-
-    if (diffDays < 0) {
-      return {
-        label: `Vencido (${Math.abs(diffDays)}d)`,
-        tone: "rose" as const,
-        daysLeft: diffDays,
-        isExpiringSoon: true,
-      };
-    }
-    if (diffDays <= 15) {
-      return {
-        label: `A punto de caducar (${diffDays}d)`,
-        tone: "amber" as const,
-        daysLeft: diffDays,
-        isExpiringSoon: true,
-      };
-    }
-    if (diffDays <= 30) {
-      return {
-        label: `Por renovar (${diffDays}d)`,
-        tone: "amber" as const,
-        daysLeft: diffDays,
-        isExpiringSoon: false,
-      };
-    }
-    return {
-      label: `Al día (${diffDays}d)`,
-      tone: "emerald" as const,
-      daysLeft: diffDays,
-      isExpiringSoon: false,
-    };
-  };
+  const getRenewalStatus = (svc: ClientService) => getServiceRenewalStatus(svc, getEcuadorDate());
 
   // Filtered recurring services
   const filteredServices = useMemo(() => {
@@ -342,8 +278,8 @@ export function ClientContractTab({ client }: { client: Client }) {
       const hasSale = s.saleStatus === "emitida" || !!s.saleDocNumber;
       const isPendingSale = s.saleStatus === "pendiente_venta" || (!s.saleDocNumber && s.origin === "manual");
       const isBillable = isServiceBillable(s, billingMonth);
-      const renewal = getRenewalStatus(s.nextRenewalDate, s.contractEndDate);
-      const isDueSoon = renewal.isExpiringSoon || renewal.daysLeft <= 15 || s.status === "por_renovar";
+      const renewal = getRenewalStatus(s);
+      const isDueSoon = renewal.isExpiringSoon || s.status === "por_renovar";
 
       const matchesFilter =
         serviceFilter === "todos" ||
@@ -374,7 +310,7 @@ export function ClientContractTab({ client }: { client: Client }) {
       0
     );
     const expiringList = servicesForClient.filter((s) => {
-      const renewal = getRenewalStatus(s.nextRenewalDate, s.contractEndDate);
+      const renewal = getRenewalStatus(s);
       return renewal.isExpiringSoon || s.status === "por_renovar";
     });
 
@@ -1525,7 +1461,7 @@ export function ClientContractTab({ client }: { client: Client }) {
               ) : (
                 filteredServices.map((svc) => {
                   const isBillable = isServiceBillable(svc, billingMonth);
-                  const renewal = getRenewalStatus(svc.nextRenewalDate, svc.contractEndDate);
+                  const renewal = getRenewalStatus(svc);
                   const price = svc.customPrice ?? svc.basePrice ?? 0;
                   const billingType = svc.billingType === "postpago" || svc.billingType === "pospago" ? "Postpago" : "Prepago";
                   const serviceDetails = [
@@ -1570,8 +1506,9 @@ export function ClientContractTab({ client }: { client: Client }) {
                           value={svc.billingFrequency || "mensual"}
                           onChange={(e) => {
                             const freq = e.target.value as ServiceBillingFrequency;
-                            const baseDate = serviceBillingStart(svc) || getEcuadorDate();
-                            const nextDate = calculateNextRenewalDate(baseDate, freq);
+                            const baseDate = svc.nextRenewalDate || serviceBillingStart(svc) || getEcuadorDate();
+                            const rawNext = calculateNextRenewalDate(baseDate, freq);
+                            const nextDate = resolveInitialRenewalDate({ ...svc, billingFrequency: freq }, rawNext, getEcuadorDate());
                             void saveInlineService(svc.id, {
                               billingFrequency: freq,
                               nextRenewalDate: nextDate,
