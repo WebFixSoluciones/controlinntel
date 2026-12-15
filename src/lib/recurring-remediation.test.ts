@@ -7,16 +7,17 @@ import {
   planManualServicePeriod,
   resolveInitialRenewalDate,
 } from "./commercial-core.ts";
+import type { UserProfile } from "@/types";
 import { badgeTone } from "./badge-tone.ts";
 import { executeCommercial, runScheduledRecurringBilling } from "./server/commercial.ts";
 import { Database } from "./server/testing/commercial-database.ts";
 
-const superadmin = {
+const superadmin: UserProfile = {
   uid: "admin-1",
   email: "admin@inntel.test",
   displayName: "Admin",
-  role: "superadmin" as const,
-  status: "activo" as const,
+  role: "superadmin",
+  status: "activo",
   permissions: ["manage_clients", "manage_finance", "manage_network"],
 };
 

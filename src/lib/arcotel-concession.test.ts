@@ -68,6 +68,8 @@ test("save allows an ARCOTEL role user to persist per-client concession without 
   };
 
   const fixture = userFixture();
+  fixture.rows.set("clients/cli-1", { id: "cli-1", businessName: "Cliente A", status: "activo" });
+  fixture.rows.set("clients/cli-2", { id: "cli-2", businessName: "Cliente B", status: "activo" });
   await save(
     arcotelUser,
     "systemConfig",

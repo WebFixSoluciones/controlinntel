@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
+import { extractClientConcessions } from "./arcotel-concession.ts";
 
 // Exercise the actual provider refresh callback without mounting the login UI.
 // Removing a collection binding must reproduce documents disappearing on reload.
@@ -17,6 +18,7 @@ function providerRefresh(snapshot: Record<string, unknown>) {
     snapshotGeneration: { current: 0 }, auth: { currentUser: { uid: "advisor" } },
     api: async () => snapshot,
     normalizeConcession: (row: unknown) => row,
+    extractClientConcessions,
   };
   for (const name of new Set(source.match(/\bset[A-Z]\w+/g))) context[name] = (value: unknown) => { values[name] = value; };
   for (const name of new Set(source.match(/\bINITIAL_\w+/g))) context[name] = [];

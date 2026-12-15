@@ -2199,24 +2199,22 @@ test("Flujo E2E 36: Renovaciones Recurrentes, Períodos de Contrato, Ciclos Anua
   const stateContent = fs.readFileSync(statePath, "utf8");
 
   assert.ok(
-    stateContent.includes("newContractEndDate = calculateContractEndDate(") &&
-      stateContent.includes("nextRenewalDate = addMonthsSafely(baseDate, monthsToAdd)"),
+    stateContent.includes("extendContractEndDate(") &&
+      stateContent.includes("nextRenewalDate = addMonthsSafely("),
     "renewClientService debe calcular el fin del contrato y la fecha de próximo cobro"
   );
   assert.ok(
     stateContent.includes("renewClientService") &&
-      stateContent.includes('billingFrequency === "anual"') &&
-      stateContent.includes("monthsToAdd = 12") &&
-      stateContent.includes("monthsToAdd = 6") &&
-      stateContent.includes("monthsToAdd = 3"),
+      stateContent.includes("frequencyMonths(target.billingFrequency)"),
     "renewClientService debe avanzar la fecha según la frecuencia elegida (+1, +3, +6 o +12 meses)"
   );
-  // La emisión recurrente avanza la renovación según el fin del período sin retrocederla.
+  // La emisión recurrente avanza la renovación según la modalidad (prepago/pospago) sin retrocederla.
   const commercialPath = path.resolve(rootDir, "src/lib/server/commercial.ts");
   const commercialContent = fs.readFileSync(commercialPath, "utf8");
   assert.ok(
     commercialContent.includes("planManualServicePeriod") &&
-      commercialContent.includes('String(service.nextRenewalDate || "") > plan.periodEnd') &&
+      commercialContent.includes("nextRenewalAfterPeriod(service, plan.periodEnd)") &&
+      commercialContent.includes('String(service.nextRenewalDate || "") > computedNextRenewal') &&
       commercialContent.includes('c.get("billingPeriods"'),
     "La emisión recurrente debe avanzar la renovación sin sobrescribir una fecha posterior"
   );
