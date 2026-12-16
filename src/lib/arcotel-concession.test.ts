@@ -9,6 +9,7 @@ import {
   normalizeConcession,
 } from "./arcotel-concession.ts";
 import { save } from "./server/operations.ts";
+import { requireDocumentAccess } from "./server/document-access.ts";
 import { userFixture } from "./server/test-support/user-store.ts";
 import { completePermissions, setPermission } from "./permission-catalog.ts";
 
@@ -90,4 +91,66 @@ test("save allows an ARCOTEL role user to persist per-client concession without 
   assert.equal(fixture.rows.get("systemConfig/arcotelConcession_cli-1")?.titleName, "RESOLUCIÓN A");
   assert.equal(fixture.rows.get("systemConfig/arcotelConcession_cli-2")?.titleName, "RESOLUCIÓN B");
   assert.equal(fixture.rows.has("systemConfig/arcotelConcession"), false);
+});
+
+test("policies persist per-client with attachment metadata and allow policy upload for canManageRegulatoryData role", async () => {
+  let matrix = completePermissions();
+  matrix = setPermission(matrix, "arcotel.enabled", true);
+  matrix = setPermission(matrix, "arcotel.actions.canManageRegulatoryData", true);
+  matrix = setPermission(matrix, "arcotel.actions.canManageRegulatoryFiles", false);
+  const policyAdmin: UserProfile = {
+    uid: "u-policy-admin",
+    email: "azucena@inntelcorp.test",
+    displayName: "Azucena",
+    role: "admin",
+    status: "activo",
+    accessRoleId: "role-admin-policy",
+    permissionModelVersion: 2,
+    modulePermissions: matrix,
+  };
+
+  // Uploading and reading a policy attachment under arcotel/<clientId>/polizas/ must be authorized
+  assert.doesNotThrow(() => requireDocumentAccess(policyAdmin, "arcotel/cli-1/polizas/poliza.pdf", "write"));
+  assert.doesNotThrow(() => requireDocumentAccess(policyAdmin, "arcotel/cli-1/polizas/poliza.pdf", "read"));
+  // Non-policy regulatory uploads still enforce canManageRegulatoryFiles
+  assert.throws(() => requireDocumentAccess(policyAdmin, "arcotel/cli-1/sietel_tarifas/reporte.xlsx", "write"));
+
+  const fixture = userFixture();
+  fixture.rows.set("clients/cli-1", { id: "cli-1", businessName: "CEDEÑO CASTRO", status: "activo" });
+  fixture.rows.set("clients/cli-2", { id: "cli-2", businessName: "VERA BURGOS", status: "activo" });
+
+  await save(
+    policyAdmin,
+    "policies",
+    {
+      clientId: "cli-1",
+      policyNumber: "POL-2026-20992",
+      insuranceCompany: "BANECUADOR",
+      policyType: "fiel_cumplimiento",
+      titleGrantCode: "1222784",
+      startDate: "2026-12-14",
+      expirationDate: "2031-07-07",
+      insuredAmount: 482,
+      status: "vigente",
+      daysUntilExpiration: 1665,
+      pdfUrl: "/api/blob/download?provider=gcs&pathname=arcotel%2Fcli-1%2Fpolizas%2Fpoliza.pdf",
+      fileName: "poliza-cedeno.pdf",
+      fileSize: "120.0 KB",
+      byteSize: 122880,
+      sha256: "abc123",
+    },
+    "pol-uuid-1",
+    undefined,
+    fixture.services.db
+  );
+
+  const saved = fixture.rows.get("policies/pol-uuid-1");
+  assert.equal(saved?.clientId, "cli-1");
+  assert.equal(saved?.fileName, "poliza-cedeno.pdf");
+  assert.equal(saved?.pdfUrl, "/api/blob/download?provider=gcs&pathname=arcotel%2Fcli-1%2Fpolizas%2Fpoliza.pdf");
+  const allPolicies = [...fixture.rows.entries()]
+    .filter(([key]) => key.startsWith("policies/"))
+    .map(([, value]) => value);
+  assert.equal(allPolicies.filter((p) => p.clientId === "cli-1").length, 1);
+  assert.equal(allPolicies.filter((p) => p.clientId === "cli-2").length, 0);
 });

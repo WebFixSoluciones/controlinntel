@@ -13,6 +13,7 @@ import { PoliciesList } from "./PoliciesList";
 import { PolicyModal } from "./PolicyModal";
 import { uploadStoredFile } from "@/lib/stored-file-upload";
 import { openStoredFile } from "@/lib/file-download";
+import { compressImageFile, formatBytes, planUpload } from "@/lib/file-upload";
 import {
   ShieldCheck,
   FileSpreadsheet,
@@ -195,17 +196,25 @@ export function ArcotelManager({ client, isEmbedded = false }: ArcotelManagerPro
       return;
     }
 
+    const plan = planUpload(uploadFile);
+    if (!plan.ok) {
+      showError("Archivo no permitido", plan.reason || "Selecciona un archivo válido (máx. 15 MB).");
+      return;
+    }
+
     setBusy(true);
     try {
-      const ext = uploadFile.name.split(".").pop()?.toLowerCase() || "xlsx";
-      const sizeKb = Math.round(uploadFile.size / 1024);
-      const sizeStr = sizeKb > 1024 ? `${(sizeKb / 1024).toFixed(1)} MB` : `${sizeKb} KB`;
+      const prepared = plan.compress ? await compressImageFile(uploadFile) : uploadFile;
+      const ext = prepared.name.split(".").pop()?.toLowerCase() || "xlsx";
 
-      const stored = await uploadStoredFile(uploadFile, `arcotel/${client?.id || "global"}/${targetSubsystem}`);
+      const stored = await uploadStoredFile(prepared, `arcotel/${client?.id || "global"}/${targetSubsystem}`);
+      if (!stored.url || !stored.size) {
+        throw new Error("El archivo no se almacenó correctamente. Intenta nuevamente.");
+      }
       await addArcotelFile({
         subsystem: targetSubsystem,
-        fileName: uploadFile.name,
-        fileSize: sizeStr,
+        fileName: prepared.name,
+        fileSize: formatBytes(stored.size),
         period: uploadPeriod.trim(),
         uploadedBy: currentUser.displayName,
         fileType: ext as any,
@@ -217,7 +226,7 @@ export function ArcotelManager({ client, isEmbedded = false }: ArcotelManagerPro
         notes: uploadNotes.trim() || undefined,
       });
 
-      showSuccess("Archivo Cargado", `Se registró ${uploadFile.name} en ${targetSubsystem.replace("_", " ").toUpperCase()}.`);
+      showSuccess("Archivo Cargado", `Se registró ${prepared.name} en ${targetSubsystem.replace("_", " ").toUpperCase()}.`);
       setIsFileModalOpen(false);
       setUploadFile(null);
     } catch (err: any) {
@@ -249,6 +258,13 @@ export function ArcotelManager({ client, isEmbedded = false }: ArcotelManagerPro
     );
   };
 
+  // Datos delimitados al cliente actual cuando el módulo está incrustado en su ficha
+  const scopedClients = useMemo(() => (client ? [client] : clients), [client, clients]);
+  const scopedNodes = useMemo(
+    () => (client ? nodes.filter((n) => n.clientId === client.id) : nodes),
+    [client, nodes]
+  );
+
   // Transformation engine: Transforms internal clients/services into official ARCOTEL SIETEL CSV structure (PDF Page 4)
   const handleExportTransformedArcotel = () => {
     try {
@@ -271,7 +287,7 @@ export function ArcotelManager({ client, isEmbedded = false }: ArcotelManagerPro
           "ESTADO_SERVICIO",
         ];
 
-        const rows = clients.map((c) => {
+        const rows = scopedClients.map((c) => {
           const srv = clientServices.find((s) => s.clientId === c.id);
           return [
             `"${activeConcession.concessionaireCode}"`,
@@ -320,7 +336,7 @@ export function ArcotelManager({ client, isEmbedded = false }: ArcotelManagerPro
         showSuccess("Tarifario Exportado", "Matriz de tarifas homologadas para ARCOTEL generada.");
       } else {
         const headers = ["CODIGO_CONCESIONARIO", "NODO_POP", "UBICACION", "PROVEEDORES_TRANSITO", "CAPACIDAD_TOTAL_MBPS"];
-        const rows = nodes.map((n) => [
+        const rows = scopedNodes.map((n) => [
           `"${activeConcession.concessionaireCode}"`,
           `"${n.name}"`,
           `"${n.address}"`,
@@ -1166,12 +1182,12 @@ export function ArcotelManager({ client, isEmbedded = false }: ArcotelManagerPro
                     <div className="text-sky-400 font-bold">
                       CODIGO_CONCESIONARIO,TIPO_DOCUMENTO,NUMERO_IDENTIFICACION,RAZON_SOCIAL,PROVINCIA,CANTON,PARROQUIA,PLAN_SERVICIO,VELOCIDAD_BAJADA_MBPS,VELOCIDAD_SUBIDA_MBPS,MODALIDAD,TECNOLOGIA,FECHA_CONTRATO,ESTADO_SERVICIO
                     </div>
-                    {clients.slice(0, 2).map((c) => (
+                    {scopedClients.slice(0, 2).map((c) => (
                       <div key={c.id} className="text-emerald-400">
                         {`"${activeConcession.concessionaireCode}","${c.identificationType}","${c.identificationNumber}","${c.businessName}","Pichincha","Quito","${c.sector || "Matriz"}","Internet Dedicado",500,500,"pospago","FIBRA OPTICA GPON","2024-01-15","ACTIVO"`}
                       </div>
                     ))}
-                    <div className="text-slate-500 italic">... y {Math.max(0, clients.length - 2)} registros más listos para compilar.</div>
+                    <div className="text-slate-500 italic">... y {Math.max(0, scopedClients.length - 2)} registros más listos para compilar.</div>
                   </>
                 ) : transformReportType === "tarifas" ? (
                   <>
@@ -1185,7 +1201,7 @@ export function ArcotelManager({ client, isEmbedded = false }: ArcotelManagerPro
                 ) : (
                   <>
                     <div className="text-sky-400 font-bold">CODIGO_CONCESIONARIO,NODO_POP,UBICACION,PROVEEDORES_TRANSITO,CAPACIDAD_TOTAL_MBPS</div>
-                    {nodes.slice(0, 2).map((n) => (
+                    {scopedNodes.slice(0, 2).map((n) => (
                       <div key={n.id} className="text-emerald-400">
                         {`"${activeConcession.concessionaireCode}","${n.name}","${n.address}","${n.upstreamProvider}",${n.totalCapacityMbps}`}
                       </div>
@@ -1201,7 +1217,11 @@ export function ArcotelManager({ client, isEmbedded = false }: ArcotelManagerPro
       {/* PESTAÑA 7: POLIZAS DE FIEL CUMPLIMIENTO */}
       {activeTab === "polizas" && (
         <div className="space-y-4">
-          <PoliciesList clientId={client?.id} onOpenNewModal={() => setIsPolicyModalOpen(true)} />
+          <PoliciesList
+            clientId={client?.id}
+            clientName={client?.businessName}
+            onOpenNewModal={() => setIsPolicyModalOpen(true)}
+          />
         </div>
       )}
 
@@ -1211,6 +1231,7 @@ export function ArcotelManager({ client, isEmbedded = false }: ArcotelManagerPro
           isOpen={isPolicyModalOpen}
           onClose={() => setIsPolicyModalOpen(false)}
           clientId={client?.id}
+          clientName={client?.businessName}
           defaultTitleGrantCode={activeConcession.concessionaireCode}
         />
       )}
@@ -1268,11 +1289,11 @@ export function ArcotelManager({ client, isEmbedded = false }: ArcotelManagerPro
               </div>
 
               <div>
-                <label className="font-bold text-[#434655] block mb-1">Seleccionar Archivo (.xlsx, .pdf, .docx, .csv) *</label>
+                <label className="font-bold text-[#434655] block mb-1">Seleccionar Archivo (.pdf, .xlsx, .docx, .csv, imagen — máx. 15 MB) *</label>
                 <input
                   type="file"
                   required
-                  accept=".xlsx,.xls,.pdf,.docx,.doc,.csv"
+                  accept=".xlsx,.xls,.pdf,.docx,.doc,.csv,.png,.jpg,.jpeg,.webp"
                   onChange={(e) => {
                     if (e.target.files && e.target.files[0]) {
                       setUploadFile(e.target.files[0]);

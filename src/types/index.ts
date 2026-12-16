@@ -216,6 +216,10 @@ export interface ArcotelPolicy {
   status: "vigente" | "por_vencer" | "vencida";
   daysUntilExpiration: number;
   pdfUrl?: string;
+  fileName?: string;
+  fileSize?: string;
+  byteSize?: number;
+  sha256?: string;
   notes?: string;
 }
 

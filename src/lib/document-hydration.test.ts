@@ -57,3 +57,26 @@ test("reopening the application also restores general client documents and clear
   assert.deepEqual(values.setClientDocuments, []);
   assert.deepEqual(values.setArcotelFiles, []);
 });
+
+test("reopening the application restores client-scoped policies with attachments and isolated concessions", async () => {
+  const data = serverSnapshot();
+  data.policies = [
+    {
+      id: "pol-a",
+      clientId: "client-a",
+      policyNumber: "POL-2026-20992",
+      pdfUrl: "/api/blob/download?provider=gcs&pathname=arcotel%2Fclient-a%2Fpolizas%2Fpol.pdf",
+      fileName: "pol.pdf",
+    },
+  ];
+  data.systemConfig = [
+    { id: "arcotelConcession", titleName: "GLOBAL LEGADO" },
+    { id: "arcotelConcession_client-a", titleName: "RESOLUCIÓN CLIENTE A", concessionaireCode: "1222784" },
+  ];
+  const { refresh, values } = providerRefresh(data);
+  await refresh();
+  assert.deepEqual(values.setPolicies, data.policies);
+  const byClient = values.setArcotelConcessionsByClient as Record<string, any>;
+  assert.equal(byClient["client-a"]?.titleName, "RESOLUCIÓN CLIENTE A");
+  assert.equal(byClient["client-b"], undefined);
+});

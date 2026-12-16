@@ -1,21 +1,24 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useApp } from "@/lib/state";
 import { useToast } from "@/lib/toast-context";
 import { ArcotelPolicy } from "@/types";
 import { validateDateRange, validateMonetaryAmount } from "@/lib/validation-engine";
 import { getEcuadorDate, diffInCalendarDays } from "@/lib/date-utils";
-import { X, ShieldPlus, Check } from "lucide-react";
+import { compressImageFile, formatBytes, planUpload } from "@/lib/file-upload";
+import { uploadStoredFile } from "@/lib/stored-file-upload";
+import { X, ShieldPlus, Check, Upload, FileText } from "lucide-react";
 
 interface PolicyModalProps {
   isOpen: boolean;
   onClose: () => void;
   clientId?: string;
+  clientName?: string;
   defaultTitleGrantCode?: string;
 }
 
-export function PolicyModal({ isOpen, onClose, clientId, defaultTitleGrantCode }: PolicyModalProps) {
+export function PolicyModal({ isOpen, onClose, clientId, clientName, defaultTitleGrantCode }: PolicyModalProps) {
   const { addPolicy } = useApp();
   const { showError, showSuccess } = useToast();
 
@@ -26,13 +29,45 @@ export function PolicyModal({ isOpen, onClose, clientId, defaultTitleGrantCode }
   const [startDate, setStartDate] = useState(getEcuadorDate());
   const [expirationDate, setExpirationDate] = useState("");
   const [insuredAmount, setInsuredAmount] = useState<number | "">("");
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [busyLabel, setBusyLabel] = useState("");
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setPolicyNumber("");
+    setInsuranceCompany("");
+    setPolicyType("fiel_cumplimiento");
+    setTitleGrantCode(defaultTitleGrantCode || "");
+    setStartDate(getEcuadorDate());
+    setExpirationDate("");
+    setInsuredAmount("");
+    setSelectedFile(null);
+    setBusyLabel("");
+  }, [isOpen, clientId, defaultTitleGrantCode]);
 
   if (!isOpen) return null;
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    try {
-      e.preventDefault();
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0] || null;
+    if (!file) {
+      setSelectedFile(null);
+      return;
+    }
+    const plan = planUpload(file);
+    if (!plan.ok) {
+      showError("Archivo no permitido", plan.reason || "Selecciona un PDF, imagen o documento válido (máx. 15 MB).");
+      e.target.value = "";
+      setSelectedFile(null);
+      return;
+    }
+    setSelectedFile(file);
+  };
 
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (busyLabel) return;
+
+    try {
       if (!policyNumber || policyNumber.trim().length < 4) {
         showError("Número de Póliza Inválido", "Por favor ingresa un número de póliza válido (ej. POL-2026-99482).");
         return;
@@ -56,6 +91,29 @@ export function PolicyModal({ isOpen, onClose, clientId, defaultTitleGrantCode }
         return;
       }
 
+      let filePayload: Pick<ArcotelPolicy, "pdfUrl" | "fileName" | "fileSize" | "byteSize" | "sha256"> = {};
+      if (selectedFile) {
+        const plan = planUpload(selectedFile);
+        if (!plan.ok) {
+          showError("Archivo no permitido", plan.reason || "Verifica el archivo seleccionado.");
+          return;
+        }
+        setBusyLabel("Subiendo archivo...");
+        const preparedFile = plan.compress ? await compressImageFile(selectedFile) : selectedFile;
+        const stored = await uploadStoredFile(preparedFile, `arcotel/${clientId || "global"}/polizas`);
+        if (!stored.url || !stored.size) {
+          throw new Error("El archivo no se almacenó correctamente. Intenta nuevamente.");
+        }
+        filePayload = {
+          pdfUrl: stored.url,
+          fileName: preparedFile.name,
+          fileSize: formatBytes(stored.size),
+          byteSize: stored.size,
+          sha256: stored.sha256,
+        };
+      }
+
+      setBusyLabel("Guardando póliza...");
       const days = diffInCalendarDays(getEcuadorDate(), expirationDate);
       const status = days < 0 ? "vencida" : days <= 30 ? "por_vencer" : "vigente";
 
@@ -70,12 +128,20 @@ export function PolicyModal({ isOpen, onClose, clientId, defaultTitleGrantCode }
         insuredAmount: numAmount,
         status,
         daysUntilExpiration: days,
+        ...filePayload,
       });
 
-      showSuccess("Póliza Registrada", `Póliza ${policyNumber} guardada en el registro regulatorio ARCOTEL.`);
+      showSuccess(
+        "Póliza Registrada",
+        clientName
+          ? `Póliza ${policyNumber.trim()} guardada exclusivamente para ${clientName}.`
+          : `Póliza ${policyNumber.trim()} guardada en el registro regulatorio ARCOTEL.`
+      );
       onClose();
     } catch (error) {
-      window.dispatchEvent(new CustomEvent("inntel:error", { detail: error instanceof Error ? error.message : "No se pudo guardar." }));
+      showError("No se pudo guardar", error instanceof Error ? error.message : "No se pudo guardar la póliza.");
+    } finally {
+      setBusyLabel("");
     }
   };
 
@@ -89,28 +155,47 @@ export function PolicyModal({ isOpen, onClose, clientId, defaultTitleGrantCode }
             </div>
             <div>
               <h3 className="font-bold text-white text-sm">Registrar Póliza ARCOTEL</h3>
-              <p className="text-xs text-blue-100">Garantías y títulos habilitantes de telecomunicaciones</p>
+              <p className="text-xs text-blue-100">
+                {clientName
+                  ? `Registro exclusivo para: ${clientName}`
+                  : "Garantías y títulos habilitantes de telecomunicaciones"}
+              </p>
             </div>
           </div>
           <button
+            type="button"
+            disabled={Boolean(busyLabel)}
             onClick={onClose}
-            className="p-1.5 rounded-lg text-white/80 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+            className="p-1.5 rounded-lg text-white/80 hover:text-white hover:bg-white/10 transition-colors cursor-pointer disabled:opacity-50"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 space-y-4 text-xs">
-          <div>
-            <label className="font-bold text-[#434655] block mb-1">Número de Póliza *</label>
-            <input
-              type="text"
-              required
-              placeholder="POL-2026-99482"
-              value={policyNumber}
-              onChange={(e) => setPolicyNumber(e.target.value)}
-              className="w-full bg-slate-50 border border-[#cbd5e1] rounded-lg px-3 py-2 font-mono font-bold text-[#0b1c30] focus:bg-white focus:ring-2 focus:ring-[#004ac6] outline-hidden"
-            />
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className="font-bold text-[#434655] block mb-1">Número de Póliza *</label>
+              <input
+                type="text"
+                required
+                placeholder="POL-2026-99482"
+                value={policyNumber}
+                onChange={(e) => setPolicyNumber(e.target.value)}
+                className="w-full bg-slate-50 border border-[#cbd5e1] rounded-lg px-3 py-2 font-mono font-bold text-[#0b1c30] focus:bg-white focus:ring-2 focus:ring-[#004ac6] outline-hidden"
+              />
+            </div>
+
+            <div>
+              <label className="font-bold text-[#434655] block mb-1">Código de Título / Concesionario</label>
+              <input
+                type="text"
+                placeholder="Ej. 1222784 o SAI-2026"
+                value={titleGrantCode}
+                onChange={(e) => setTitleGrantCode(e.target.value)}
+                className="w-full bg-slate-50 border border-[#cbd5e1] rounded-lg px-3 py-2 font-mono font-semibold text-[#0b1c30] focus:bg-white focus:ring-2 focus:ring-[#004ac6] outline-hidden"
+              />
+            </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -119,7 +204,7 @@ export function PolicyModal({ isOpen, onClose, clientId, defaultTitleGrantCode }
               <input
                 type="text"
                 required
-                placeholder="Chubb Seguros / Seguros Alianza"
+                placeholder="Chubb Seguros / Seguros Alianza / BanEcuador"
                 value={insuranceCompany}
                 onChange={(e) => setInsuranceCompany(e.target.value)}
                 className="w-full bg-slate-50 border border-[#cbd5e1] rounded-lg px-3 py-2 font-semibold text-[#0b1c30] focus:bg-white focus:ring-2 focus:ring-[#004ac6] outline-hidden"
@@ -130,7 +215,7 @@ export function PolicyModal({ isOpen, onClose, clientId, defaultTitleGrantCode }
               <label className="font-bold text-[#434655] block mb-1">Tipo de Cobertura</label>
               <select
                 value={policyType}
-                onChange={(e) => setPolicyType(e.target.value as any)}
+                onChange={(e) => setPolicyType(e.target.value as ArcotelPolicy["policyType"])}
                 className="w-full bg-slate-50 border border-[#cbd5e1] rounded-lg px-3 py-2 font-semibold text-[#0b1c30] focus:bg-white focus:ring-2 focus:ring-[#004ac6] outline-hidden cursor-pointer"
               >
                 <option value="fiel_cumplimiento">Fiel Cumplimiento de Título</option>
@@ -140,16 +225,28 @@ export function PolicyModal({ isOpen, onClose, clientId, defaultTitleGrantCode }
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div>
               <label className="font-bold text-[#434655] block mb-1">Monto Asegurado ($ USD) *</label>
               <input
                 type="number"
+                step="0.01"
                 required
                 placeholder="25000"
                 value={insuredAmount}
                 onChange={(e) => setInsuredAmount(e.target.value === "" ? "" : Number(e.target.value))}
                 className="w-full bg-slate-50 border border-[#cbd5e1] rounded-lg px-3 py-2 font-bold text-[#004ac6] focus:bg-white focus:ring-2 focus:ring-[#004ac6] outline-hidden"
+              />
+            </div>
+
+            <div>
+              <label className="font-bold text-[#434655] block mb-1">Fecha de Inicio *</label>
+              <input
+                type="date"
+                required
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+                className="w-full bg-slate-50 border border-[#cbd5e1] rounded-lg px-3 py-2 font-bold text-[#0b1c30] focus:bg-white focus:ring-2 focus:ring-[#004ac6] outline-hidden"
               />
             </div>
 
@@ -165,20 +262,41 @@ export function PolicyModal({ isOpen, onClose, clientId, defaultTitleGrantCode }
             </div>
           </div>
 
+          <div>
+            <label className="font-bold text-[#434655] block mb-1">
+              Archivo de la Póliza (PDF, imagen o documento — máx. 15 MB)
+            </label>
+            <input
+              type="file"
+              accept=".pdf,.png,.jpg,.jpeg,.webp,.docx,.doc,.xlsx,.xls"
+              onChange={handleFileChange}
+              className="w-full bg-slate-50 border border-dashed border-[#cbd5e1] rounded-lg p-3 text-xs text-[#434655] cursor-pointer file:mr-3 file:py-1 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-bold file:bg-[#004ac6] file:text-white hover:file:bg-[#003da6]"
+            />
+            {selectedFile && (
+              <div className="mt-1.5 flex items-center gap-2 text-[11px] font-semibold text-emerald-700">
+                <FileText className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{selectedFile.name}</span>
+                <span className="text-slate-500 font-normal">({formatBytes(selectedFile.size)})</span>
+              </div>
+            )}
+          </div>
+
           <div className="pt-3 flex items-center justify-end gap-2 border-t border-[#e2e8f0]">
             <button
               type="button"
+              disabled={Boolean(busyLabel)}
               onClick={onClose}
-              className="px-4 py-2 rounded-lg text-[#737686] hover:bg-[#f1f5f9] font-bold cursor-pointer"
+              className="px-4 py-2 rounded-lg text-[#737686] hover:bg-[#f1f5f9] font-bold cursor-pointer disabled:opacity-50"
             >
               Cancelar
             </button>
             <button
               type="submit"
-              className="px-5 py-2 bg-[#004ac6] hover:bg-[#003da6] text-white rounded-lg font-bold shadow-xs flex items-center gap-1.5 cursor-pointer transition-colors"
+              disabled={Boolean(busyLabel)}
+              className="px-5 py-2 bg-[#004ac6] hover:bg-[#003da6] disabled:opacity-60 text-white rounded-lg font-bold shadow-xs flex items-center gap-1.5 cursor-pointer transition-colors"
             >
-              <Check className="w-4 h-4" />
-              Guardar Póliza
+              {busyLabel ? <Upload className="w-4 h-4 animate-pulse" /> : <Check className="w-4 h-4" />}
+              <span>{busyLabel || "Guardar Póliza"}</span>
             </button>
           </div>
         </form>

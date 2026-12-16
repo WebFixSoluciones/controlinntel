@@ -1435,10 +1435,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const addPolicy = async (policyData: Omit<ArcotelPolicy, "id">) => {
     const newPolicy: ArcotelPolicy = {
       ...policyData,
-      id: "pol-" + (policies.length + 1).toString().padStart(3, "0"),
+      id: "pol-" + crypto.randomUUID(),
     };
     await syncToFirestore("policies", newPolicy.id, newPolicy);
-    setPolicies((prev) => [newPolicy, ...prev]);
+    setPolicies((prev) => [newPolicy, ...prev.filter((p) => p.id !== newPolicy.id)]);
     addAuditLog("GENERATE_DOC", `Póliza ARCOTEL: ${newPolicy.policyNumber}`, `$${newPolicy.insuredAmount}`);
   };
 
@@ -1448,8 +1448,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   };
 
   const updatePolicy = async (id: string, updates: Partial<ArcotelPolicy>) => {
-    await syncToFirestore("policies", id, updates);
-    setPolicies((prev) => prev.map((p) => (p.id === id ? { ...p, ...updates } : p)));
+    const existing = policies.find((p) => p.id === id);
+    const merged = existing
+      ? { ...existing, ...updates, id, ...(existing.clientId ? { clientId: existing.clientId } : {}) }
+      : { ...updates, id };
+    await syncToFirestore("policies", id, merged);
+    setPolicies((prev) => prev.map((p) => (p.id === id ? { ...p, ...merged } as ArcotelPolicy : p)));
   };
 
   const addVaultCredential = async (cred: Omit<VaultCredential, "id" | "updatedAt">) => {
