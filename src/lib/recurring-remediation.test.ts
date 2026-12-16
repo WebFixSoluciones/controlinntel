@@ -182,7 +182,7 @@ test("REC-05: getServiceRenewalStatus calibra alertas mensuales (<=5d) vs anuale
   );
   assert.equal(monthlyOk.tone, "emerald");
   assert.equal(monthlyOk.isExpiringSoon, false);
-  assert.equal(monthlyOk.label, "Al día · Próx. Ene 2027 (18d)");
+  assert.equal(monthlyOk.label, "Al día (faltan 18d)");
   assert.equal(badgeTone(monthlyOk.label), "positive");
   assert.equal(formatShortMonthYearEs("2026-11"), "Nov 2026");
 

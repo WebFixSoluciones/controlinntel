@@ -145,7 +145,6 @@ export function getServiceRenewalStatus(service: RecordData, today = getEcuadorD
   }
 
   const isMonthly = (service.billingFrequency || "mensual") === "mensual";
-  const nextMonthLabel = formatShortMonthYearEs(nextDate);
   if (isMonthly) {
     if (diffDays <= 5) {
       return {
@@ -156,7 +155,7 @@ export function getServiceRenewalStatus(service: RecordData, today = getEcuadorD
       };
     }
     return {
-      label: nextMonthLabel ? `Al día · Próx. ${nextMonthLabel} (${diffDays}d)` : `Al día (${diffDays}d)`,
+      label: `Al día (faltan ${diffDays}d)`,
       tone: "emerald",
       daysLeft: diffDays,
       isExpiringSoon: false,
@@ -180,7 +179,7 @@ export function getServiceRenewalStatus(service: RecordData, today = getEcuadorD
     };
   }
   return {
-    label: nextMonthLabel ? `Al día · Próx. ${nextMonthLabel} (${diffDays}d)` : `Al día (${diffDays}d)`,
+    label: `Al día (faltan ${diffDays}d)`,
     tone: "emerald",
     daysLeft: diffDays,
     isExpiringSoon: false,

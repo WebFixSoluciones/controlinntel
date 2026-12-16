@@ -1476,7 +1476,7 @@ export function ClientContractTab({ client }: { client: Client }) {
                     `Cobro: día ${svc.billingDay ?? 1}`,
                     `Anticipo: día ${svc.advanceNoticeDay ?? 26}`,
                     svc.contractEndDate && `Fin: ${formatDateEC(svc.contractEndDate)}`,
-                    svc.lastBilledPeriod ? `Enviado: ${formatShortMonthYearEs(svc.lastBilledPeriod)}` : `Alta: ${svc.installationDate || "—"}`,
+                    svc.lastBilledPeriod ? `Últ. facturado: ${formatShortMonthYearEs(svc.lastBilledPeriod)}` : `Alta: ${svc.installationDate || "—"}`,
                     (svc.lastNotificationPreparedAt || svc.lastNotificationSentAt) && `Aviso preparado: ${svc.lastNotificationPreparedAt || svc.lastNotificationSentAt}`,
                   ].filter(Boolean).join(" · ");
 
