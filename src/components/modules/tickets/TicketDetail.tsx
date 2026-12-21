@@ -354,7 +354,7 @@ export function TicketDetail({ id, onBack, resolveOnOpen }: TicketDetailProps) {
                     {new Date(ticket.createdAt).toLocaleString("es-EC")}
                   </span>
                 </div>
-                <p className="text-xs text-[#434655] whitespace-pre-wrap leading-relaxed pt-1">
+                <p className="text-xs text-[#434655] whitespace-pre-wrap break-words leading-relaxed pt-1">
                   {ticket.description}
                 </p>
               </div>

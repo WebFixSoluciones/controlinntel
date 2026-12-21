@@ -265,7 +265,7 @@ export function ClientTicketsTab({ client }: ClientTicketsTabProps) {
                       <span className="font-bold text-slate-900 block truncate">{t.title}</span>
                       <div className="mt-0.5 flex items-center gap-2 text-[10px] text-slate-400 capitalize truncate">
                         <span>{t.category ? t.category.replace("_", " ") : "Soporte"}</span>
-                        {t.nodeName && <span>• {t.nodeName}</span>}
+                        {t.nodeName && t.nodeName.trim().toLowerCase() !== "sin configurar" && <span>• {t.nodeName}</span>}
                         {t.serviceName && <span className="ui-emphasis">• {t.serviceName}</span>}
                       </div>
                     </td>

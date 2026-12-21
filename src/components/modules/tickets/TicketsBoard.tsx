@@ -314,15 +314,16 @@ export function TicketsBoard({ onOpenNewModal }: TicketsBoardProps) {
                           type="button"
                           onClick={() => setSelectedTicketId(t.id)}
                           title={t.title}
-                          className="block max-w-full truncate text-left hover:underline"
+                          className="block max-w-full truncate text-left font-semibold text-slate-900 hover:underline"
                         >
                           {t.title}
                         </button>
-                        <div className="ui-cell-meta truncate" title={t.description}>{t.description}</div>
                       </td>
                       <td>
                         <div className="ui-emphasis truncate" title={t.clientName}>{t.clientName}</div>
-                        {t.nodeName && <div className="ui-cell-meta truncate" title={t.nodeName}>{t.nodeName}</div>}
+                        {t.nodeName && t.nodeName.trim().toLowerCase() !== "sin configurar" && (
+                          <div className="ui-cell-meta truncate" title={t.nodeName}>{t.nodeName}</div>
+                        )}
                       </td>
                       <td>
                         <span className="block truncate" title={department}>{department}</span>
