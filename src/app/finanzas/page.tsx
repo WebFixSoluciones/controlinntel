@@ -187,9 +187,9 @@ function FinanzasContent() {
   }
 
   return (
-    <div className="w-full">
+    <div className="w-full min-w-0 max-w-full">
       {/* Submodule View Content */}
-      <div className="w-full">
+      <div className="w-full min-w-0 max-w-full">
         <FinanceErrorBoundary key={resolvedTab}>
           {(resolvedTab === "cobranzas" || resolvedTab === "general") && (
             canCobranzas ? <FinanceDashboard activeTabProp="comprobantes" /> : (

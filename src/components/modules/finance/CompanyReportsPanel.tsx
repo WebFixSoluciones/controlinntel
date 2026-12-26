@@ -80,7 +80,7 @@ export function CompanyReportsPanel({ from, to, onPeriodChange, children }: { fr
   const exportFile = async (format: "csv" | "xlsx") => { try { await downloadReport(filteredRows, columns, `Reporte_empresa_${tab}`, format, criteria); } catch { showError("No se pudo exportar", "Inténtalo nuevamente."); } };
   const exportBanks = async () => { try { await downloadReport(report.banks, [{ key: "bankName", label: "Cuenta" }, { key: "accountNumber", label: "Número" }, { key: "status", label: "Estado" }, { key: "opening", label: "Saldo al inicio", money: true }, { key: "closing", label: "Saldo al cierre", money: true }, { key: "current", label: "Saldo actual", money: true }], "Reporte_saldos_bancos", "xlsx", `Desde ${from || "inicio"} hasta ${to || "sin límite"}; todas las cuentas. Saldos reconstruidos con movimientos registrados.${limited ? " Vista limitada por permisos." : ""}${report.undatedBankMovements ? " Hay movimientos sin fecha; reconstrucción incompleta." : ""}`); } catch { showError("No se pudo exportar", "Inténtalo nuevamente."); } };
   const invalid = Boolean(from && to && from > to);
-  return <div ref={root} className="min-w-0 space-y-4 text-xs">
+  return <div ref={root} className="w-full min-w-0 max-w-full space-y-4 text-xs">
     {tab !== "pagos" && limited &&
       <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-800">Vista parcial según los permisos de tu perfil.</p>}
     <section className="rounded-xl border border-slate-200 bg-white p-4">
@@ -113,7 +113,7 @@ export function CompanyReportsPanel({ from, to, onPeriodChange, children }: { fr
           </div>
         </details>
       </>}
-      <section className="rounded-xl border border-slate-200 bg-white p-4">
+      <section className="w-full min-w-0 max-w-full overflow-hidden rounded-xl border border-slate-200 bg-white p-4">
         <div className="mb-3 flex flex-wrap gap-2 print:hidden"><input aria-label="Buscar en reporte de empresa" placeholder="Buscar en este reporte" value={search} onChange={event => setSearch(event.target.value)} className={`${field} flex-1`} />{states.length > 0 && <select aria-label="Estado del reporte" value={status} onChange={event => setStatus(event.target.value)} className={field}><option value="">Todos los estados</option>{states.map(value => <option key={value}>{value}</option>)}</select>}</div>
         <div role="region" aria-label="Datos del reporte de empresa" tabIndex={0} className="max-w-full overflow-x-auto">
           <table className="w-full min-w-[42rem] text-left print:min-w-0 print:table-fixed">
