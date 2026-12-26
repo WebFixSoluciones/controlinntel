@@ -531,6 +531,15 @@ export interface ChargePayment {
   movementId?: string;
   /** Si el abono proviene de un pago anticipado del cliente */
   advanceId?: string;
+  /** Tipo de abono: pago monetario normal o retención tributaria SRI recibida del cliente */
+  entryType?: "payment" | "withholding";
+  /** Valor retenido de Impuesto a la Renta (crédito tributario SRI) */
+  withholdingIrAmount?: number;
+  /** Valor retenido de IVA (crédito tributario SRI) */
+  withholdingIvaAmount?: number;
+  /** N.º de autorización o clave de acceso del comprobante de retención SRI */
+  withholdingAuthorization?: string;
+  notes?: string;
 }
 
 /** Pago anticipado de un cliente (1, 2 o más meses por adelantado) */

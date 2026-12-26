@@ -54,6 +54,8 @@ export function ReceivedPaymentsReport({ from, to }: { from: string; to: string 
   const today = getEcuadorDate();
   const posted = results.filter(row => row.movementId && validDate(row.date) && row.date <= today);
   const total = money(posted.reduce((sum, row) => sum + cents(row.amount), 0));
+  const withholdings = results.filter(row => row.kind === "Retención SRI");
+  const withholdingsTotal = money(withholdings.reduce((sum, row) => sum + cents(row.amount), 0));
   const missingReferences = posted.filter(row => row.status === "Sin comprobante");
   const missingTotal = money(missingReferences.reduce((sum, row) => sum + cents(row.amount), 0));
   const dateIssues = results.filter(row => row.movementId && (!validDate(row.date) || row.date > today)).length;
@@ -85,9 +87,12 @@ export function ReceivedPaymentsReport({ from, to }: { from: string; to: string 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <label className="grid gap-1 font-medium">Buscar pago<input className={field} type="search" value={search} placeholder="Comprobante, cliente o RUC" onChange={event => setSearch(event.target.value)} /></label>
         <label className="grid gap-1 font-medium">Cuenta de recepción<select className={field} value={accountId} onChange={event => setAccountId(event.target.value)}><option value="">Todas las cuentas y cajas</option>{accounts.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
-        <label className="grid gap-1 font-medium">Estado de referencia<select className={field} value={status} onChange={event => setStatus(event.target.value)}><option value="">Todos los estados</option>{["Con comprobante", "Sin comprobante", "Revisar referencia de venta", "Sin movimiento vinculado"].map(label => <option key={label}>{label}</option>)}</select></label>
+        <label className="grid gap-1 font-medium">Estado de referencia<select className={field} value={status} onChange={event => setStatus(event.target.value)}><option value="">Todos los estados</option>{["Con comprobante", "Retención SRI", "Sin comprobante", "Revisar referencia de venta", "Sin movimiento vinculado"].map(label => <option key={label}>{label}</option>)}</select></label>
       </div>
-      <p className="text-slate-600 tabular-nums">{results.length} resultados · Total de ingresos con movimiento <strong className="ui-emphasis">${total.toFixed(2)}</strong></p>
+      <p className="text-slate-600 tabular-nums">
+        {results.length} resultados · Total de ingresos con movimiento <strong className="ui-emphasis">${total.toFixed(2)}</strong>
+        {withholdings.length > 0 && <> · Retenciones SRI (crédito tributario, sin banco): <strong className="text-indigo-700">${withholdingsTotal.toFixed(2)}</strong> ({withholdings.length})</>}
+      </p>
       {missingReferences.length > 0 && <p className="text-amber-800 tabular-nums">Sin comprobante bancario: {missingReferences.length} pagos por ${missingTotal.toFixed(2)}</p>}
       {dateIssues > 0 && <p role="status" className="text-amber-800">{dateIssues} pagos con fecha pendiente de corrección, fuera del total de caja.</p>}
     </div>
@@ -97,7 +102,15 @@ export function ReceivedPaymentsReport({ from, to }: { from: string; to: string 
         <tbody className="divide-y divide-slate-100">
           {page.rows.map(row => <tr key={row.id} className="hover:bg-slate-50">
             <td className="whitespace-nowrap px-4 py-3">{row.date || "—"}</td>
-            <td className="px-4 py-3">{row.account || "—"}<small className="block text-slate-500">{row.method}</small></td>
+            <td className="px-4 py-3">
+              {row.account || "—"}
+              <small className="block text-slate-500">{row.method}</small>
+              {row.kind === "Retención SRI" && (row.withholdingIrAmount || row.withholdingIvaAmount) && (
+                <small className="block text-indigo-700">
+                  {row.withholdingIrAmount ? `IR $${row.withholdingIrAmount.toFixed(2)}` : ""}{row.withholdingIrAmount && row.withholdingIvaAmount ? " · " : ""}{row.withholdingIvaAmount ? `IVA $${row.withholdingIvaAmount.toFixed(2)}` : ""}
+                </small>
+              )}
+            </td>
             <td className="px-4 py-3 font-mono [overflow-wrap:anywhere]">{row.reference || "—"}</td>
             <td className="px-4 py-3"><span className="ui-emphasis">{row.client || "—"}</span><small className="block text-slate-500">{row.ruc}</small></td>
             <td className="px-4 py-3">{row.documents || row.kind}{row.originDocument && row.originDocument !== row.documents && <small className="block text-slate-500">Origen {row.originDocument}</small>}</td>

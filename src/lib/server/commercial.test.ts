@@ -1179,3 +1179,105 @@ test("La administración de plantillas se delega explícitamente y se bloquea si
   assert.equal(schemas.documentTemplates.safeParse({ ...template, fileData: "#" }).success, false);
   assert.equal(schemas.documentTemplates.safeParse({ ...template, fileData: "javascript:alert(1)" }).success, false);
 });
+
+test("Retención recibida de cliente (SRI Ecuador) salda la CxC sin sumar dinero a bancos y se revierte sin generar anticipo", async () => {
+  const { receivedPayments } = await import("../payment-report.ts");
+  const base = initial();
+  const db = new Database({
+    ...base,
+    monthlyCharges: [
+      {
+        id: "chg-ret-1",
+        clientId: "a",
+        clientName: "Cliente A",
+        clientRuc: "1790012345001",
+        invoiceNumber: "001-010-000000777",
+        month: 12,
+        year: 2026,
+        serviceDescription: "Soporte Técnico",
+        subtotal: 100,
+        ivaAmount: 15,
+        total: 115,
+        paidAmount: 0,
+        balanceRemaining: 115,
+        status: "pendiente",
+        payments: [],
+      },
+    ],
+  });
+
+  // 1. Transferencia bancaria por el valor neto ($101.75)
+  await run(db, "payCharge", {
+    chargeId: "chg-ret-1",
+    amount: 101.75,
+    method: "Transferencia Bancaria",
+    bankAccountId: "bank",
+    date: "2026-12-20",
+    reference: "TRF-99881",
+  });
+  assert.equal(db.row("bankAccounts", "bank").currentBalance, 1101.75);
+  assert.equal(db.row("monthlyCharges", "chg-ret-1").balanceRemaining, 13.25);
+  assert.equal(db.row("monthlyCharges", "chg-ret-1").status, "parcial");
+
+  // 2. Validaciones: sin comprobante o suma IR+IVA inconsistente debe rechazarse
+  await assert.rejects(
+    run(db, "payCharge", {
+      chargeId: "chg-ret-1",
+      entryType: "withholding",
+      amount: 13.25,
+      date: "2026-12-20",
+      reference: "",
+    }),
+    { status: 400 }
+  );
+  await assert.rejects(
+    run(db, "payCharge", {
+      chargeId: "chg-ret-1",
+      entryType: "withholding",
+      amount: 13.25,
+      withholdingIrAmount: 2.0,
+      withholdingIvaAmount: 5.0,
+      date: "2026-12-20",
+      reference: "001-002-000045678",
+    }),
+    { status: 400 }
+  );
+
+  // 3. Registro válido de Retención SRI ($2.75 IR + $10.50 IVA = $13.25)
+  const withholdingPayment = await run(db, "payCharge", {
+    chargeId: "chg-ret-1",
+    entryType: "withholding",
+    amount: 13.25,
+    withholdingIrAmount: 2.75,
+    withholdingIvaAmount: 10.5,
+    date: "2026-12-20",
+    reference: "001-002-000045678",
+  });
+
+  // Saldo de deuda queda en $0.00 (pagado), pero banco NO sube y no crea movimiento de caja
+  assert.equal(db.row("monthlyCharges", "chg-ret-1").balanceRemaining, 0);
+  assert.equal(db.row("monthlyCharges", "chg-ret-1").status, "pagado");
+  assert.equal(db.row("bankAccounts", "bank").currentBalance, 1101.75);
+  assert.equal(db.list("financialMovements").length, 1);
+
+  // Reporte de pagos recibidos clasifica claramente la retención como Retención SRI sin banco
+  const reportRows = receivedPayments({
+    financialMovements: db.list("financialMovements"),
+    monthlyCharges: db.list("monthlyCharges"),
+    clientAdvances: db.list("clientAdvances"),
+    bankAccounts: db.list("bankAccounts"),
+  });
+  const retRow = reportRows.find((r) => r.kind === "Retención SRI");
+  assert.ok(retRow);
+  assert.equal(retRow.amount, 13.25);
+  assert.equal(retRow.status, "Retención SRI");
+  assert.equal(retRow.withholdingIrAmount, 2.75);
+  assert.equal(retRow.withholdingIvaAmount, 10.5);
+
+  // 4. Revertir retención reabre la deuda de $13.25 sin tocar banco ni crear anticipo en efectivo
+  await run(db, "reverseApplication", { chargeId: "chg-ret-1", paymentId: withholdingPayment.id });
+  assert.equal(db.row("monthlyCharges", "chg-ret-1").balanceRemaining, 13.25);
+  assert.equal(db.row("monthlyCharges", "chg-ret-1").status, "parcial");
+  assert.equal(db.row("bankAccounts", "bank").currentBalance, 1101.75);
+  assert.equal(db.list("clientAdvances").length, 0);
+});

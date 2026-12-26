@@ -912,18 +912,25 @@ export function FinanceDashboard({
                           <span className="text-[10px] font-mono text-slate-500">{p.date}</span>
                         </div>
                         {p.reference && (
-                          <span className="text-[11px] text-slate-500 font-mono block">Ref: {p.reference}</span>
+                          <span className="text-[11px] text-slate-500 font-mono block">
+                            {p.entryType === "withholding" ? "Comprobante Ret.:" : "Ref:"} {p.reference}
+                          </span>
+                        )}
+                        {p.entryType === "withholding" && (p.withholdingIrAmount || p.withholdingIvaAmount) && (
+                          <span className="text-[10px] text-indigo-700 font-medium block">
+                            Crédito SRI · {p.withholdingIrAmount ? `Renta: $${safeNumber(p.withholdingIrAmount)}` : ""}{p.withholdingIrAmount && p.withholdingIvaAmount ? " · " : ""}{p.withholdingIvaAmount ? `IVA: $${safeNumber(p.withholdingIvaAmount)}` : ""}
+                          </span>
                         )}
                         {p.bankAccountName && (
                           <span className="text-[10px] text-slate-400 block">{p.bankAccountName}</span>
                         )}
                       </div>
                       <div className="text-right">
-                        <span className={`block font-mono text-sm font-bold ${p.voidedAt ? "text-slate-500 line-through" : "text-emerald-700"}`}>
+                        <span className={`block font-mono text-sm font-bold ${p.voidedAt ? "text-slate-500 line-through" : p.entryType === "withholding" ? "text-indigo-700" : "text-emerald-700"}`}>
                           +${safeNumber(p.amount)}
                         </span>
-                        <span className="text-[10px] text-slate-500">{p.voidedAt ? "Cobro anulado" : p.status === "reversed" ? "Aplicación revertida" : "Abonado"}</span>
-                        {p.status !== "reversed" && historyCharge.status !== "anulado" && <button type="button" className="block text-xs text-blue-700 underline mt-1" onClick={() => showConfirm("Revertir aplicación", "La deuda volverá a quedar pendiente y el dinero quedará disponible como anticipo. No se devuelve dinero del banco.", async () => {try{await reverseChargePayment(historyCharge.id,p.id);setHistoryCharge(null);showSuccess("Aplicación revertida","Saldo disponible y deuda actualizados.");}catch(error){showError("No se pudo revertir",error instanceof Error?error.message:"Revisa el historial.");}})}>Revertir aplicación</button>}
+                        <span className="text-[10px] text-slate-500">{p.voidedAt ? "Cobro anulado" : p.status === "reversed" ? "Aplicación revertida" : p.entryType === "withholding" ? "Retención SRI" : "Abonado"}</span>
+                        {p.status !== "reversed" && historyCharge.status !== "anulado" && <button type="button" className="block text-xs text-blue-700 underline mt-1" onClick={() => showConfirm(p.entryType === "withholding" ? "Revertir retención" : "Revertir aplicación", p.entryType === "withholding" ? "La deuda volverá a quedar pendiente y se anulará la retención aplicada a este comprobante. No afecta cuentas bancarias." : "La deuda volverá a quedar pendiente y el dinero quedará disponible como anticipo. No se devuelve dinero del banco.", async () => {try{await reverseChargePayment(historyCharge.id,p.id);setHistoryCharge(null);showSuccess(p.entryType === "withholding" ? "Retención revertida" : "Aplicación revertida","Saldo pendiente actualizado.");}catch(error){showError("No se pudo revertir",error instanceof Error?error.message:"Revisa el historial.");}})}>{p.entryType === "withholding" ? "Revertir retención" : "Revertir aplicación"}</button>}
                       </div>
                     </div>
                   ))}

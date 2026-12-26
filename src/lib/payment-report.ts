@@ -28,11 +28,13 @@ export type ReceivedPayment = {
   ruc: string;
   originDocument: string;
   documents: string;
-  kind: "Cobro" | "Anticipo";
+  kind: "Cobro" | "Anticipo" | "Retención SRI";
   movementId: string;
   correction?: ReceiptCorrection;
   correctionReason?: string;
-  status: "Con comprobante" | "Sin comprobante" | "Revisar referencia de venta" | "Sin movimiento vinculado";
+  withholdingIrAmount?: number;
+  withholdingIvaAmount?: number;
+  status: "Con comprobante" | "Sin comprobante" | "Revisar referencia de venta" | "Sin movimiento vinculado" | "Retención SRI";
 };
 
 const field = (value: unknown) => String(value ?? "").trim();
@@ -71,11 +73,14 @@ export function receivedPayments({ financialMovements = [], monthlyCharges = [],
   }
 
   function receipt({ charge, payment, advance, movement }: { charge?: Row; payment?: Row; advance?: Row; movement?: Row }): ReceivedPayment {
+    const isWithholding = payment?.entryType === "withholding";
     const originDocument = field(charge?.invoiceNumber);
     const reference = field(movement?.referenceNumber) || field(payment?.reference) || field(advance?.reference);
     const accountId = field(movement?.bankAccountId || payment?.bankAccountId || advance?.bankAccountId);
     const destination = accounts.get(accountId);
-    const accountName = field(movement?.bankAccountName || payment?.bankAccountName || advance?.bankAccountName || destination?.bankName);
+    const accountName = isWithholding
+      ? "Crédito tributario SRI (sin banco)"
+      : field(movement?.bankAccountName || payment?.bankAccountName || advance?.bankAccountName || destination?.bankName);
     const suffix = field(destination?.accountNumber).slice(-4);
     const applied = new Set<string>();
     if (originDocument && payment?.status !== "reversed" && charge?.status !== "anulado") applied.add(originDocument);
@@ -87,18 +92,20 @@ export function receivedPayments({ financialMovements = [], monthlyCharges = [],
       movementId: field(movement?.id),
       correction: correctionFor(movement, charge, payment, advance),
       correctionReason: field(movement?.correctionReason) || undefined,
+      withholdingIrAmount: isWithholding && Number(payment?.withholdingIrAmount) > 0 ? money(cents(payment?.withholdingIrAmount)) : undefined,
+      withholdingIvaAmount: isWithholding && Number(payment?.withholdingIvaAmount) > 0 ? money(cents(payment?.withholdingIvaAmount)) : undefined,
       date: field(movement?.date || payment?.date || advance?.date).slice(0, 10),
       amount: money(cents(movement?.amount ?? payment?.amount ?? advance?.amount)),
       reference,
-      method: field(movement?.paymentMethod || payment?.method || advance?.method),
+      method: isWithholding ? "Retención de Cliente (SRI)" : field(movement?.paymentMethod || payment?.method || advance?.method),
       accountId,
-      account: accountName && suffix && destination?.accountType !== "caja_efectivo" ? accountName + " · ••••" + suffix : accountName,
+      account: accountName && suffix && destination?.accountType !== "caja_efectivo" && !isWithholding ? accountName + " · ••••" + suffix : accountName,
       client: field(charge?.clientName || advance?.clientName || movement?.description),
       ruc: field(charge?.clientRuc || advance?.clientRuc),
       originDocument,
       documents: [...applied].join(", "),
-      kind: movement?.category === "anticipo_cliente" || !movement && !payment ? "Anticipo" : "Cobro",
-      status: !movement ? "Sin movimiento vinculado" : !reference ? "Sin comprobante" : reference === originDocument ? "Revisar referencia de venta" : "Con comprobante",
+      kind: isWithholding ? "Retención SRI" : movement?.category === "anticipo_cliente" || !movement && !payment ? "Anticipo" : "Cobro",
+      status: isWithholding ? "Retención SRI" : !movement ? "Sin movimiento vinculado" : !reference ? "Sin comprobante" : reference === originDocument ? "Revisar referencia de venta" : "Con comprobante",
     };
   }
 

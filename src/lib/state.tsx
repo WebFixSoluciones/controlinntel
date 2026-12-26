@@ -276,6 +276,10 @@ interface AppContextType {
       reference?: string;
       bankAccountId?: string;
       advanceId?: string;
+      entryType?: "payment" | "withholding";
+      withholdingIrAmount?: number;
+      withholdingIvaAmount?: number;
+      withholdingAuthorization?: string;
       notes?: string;
       date?: string;
     }
@@ -1654,7 +1658,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const addPaymentToCharge = async (
     chargeId: string,
-    payment: { amount: number; method: string; reference?: string; bankAccountId?: string; advanceId?: string; notes?: string; date?: string }
+    payment: {
+      amount: number;
+      method: string;
+      reference?: string;
+      bankAccountId?: string;
+      advanceId?: string;
+      entryType?: "payment" | "withholding";
+      withholdingIrAmount?: number;
+      withholdingIvaAmount?: number;
+      withholdingAuthorization?: string;
+      notes?: string;
+      date?: string;
+    }
   ) => {
     await runCommercial(payment.advanceId ? "applyAdvance" : "payCharge", { chargeId, ...payment });
   };

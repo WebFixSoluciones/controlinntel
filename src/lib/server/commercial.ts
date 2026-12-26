@@ -184,8 +184,28 @@ async function payCharge(c: Context, data: Row) {
   const date=checkedDate(data.date), id=randomUUID();
   if (date > c.today) throw new HttpError(400,"La fecha del cobro no puede ser futura.");
   const reference = typeof data.reference === "string" ? data.reference.trim().slice(0, 200) : "";
+  const isWithholding = data.entryType === "withholding" || data.isWithholding === true;
+  let withholdingMeta: Row = {};
   let movementId:string|undefined;
-  if(data.advanceId) {
+  if (isWithholding) {
+    if (reference.length < 3) throw new HttpError(400, "Ingresa el número de comprobante de retención emitido por el cliente.");
+    const irRaw = data.withholdingIrAmount === undefined || data.withholdingIrAmount === "" ? 0 : Number(data.withholdingIrAmount);
+    const ivaRaw = data.withholdingIvaAmount === undefined || data.withholdingIvaAmount === "" ? 0 : Number(data.withholdingIvaAmount);
+    if (!Number.isFinite(irRaw) || irRaw < 0 || !Number.isFinite(ivaRaw) || ivaRaw < 0) {
+      throw new HttpError(400, "Los valores de retención de Renta e IVA deben ser números válidos mayores o iguales a cero.");
+    }
+    const irCents = cents(irRaw), ivaCents = cents(ivaRaw);
+    if ((irCents > 0 || ivaCents > 0) && irCents + ivaCents !== amount) {
+      throw new HttpError(400, "La suma de Retención Renta + Retención IVA debe coincidir con el monto total retenido.");
+    }
+    const auth = typeof data.withholdingAuthorization === "string" ? data.withholdingAuthorization.trim().slice(0, 60) : "";
+    withholdingMeta = {
+      entryType: "withholding",
+      ...(irCents > 0 ? { withholdingIrAmount: money(irCents) } : {}),
+      ...(ivaCents > 0 ? { withholdingIvaAmount: money(ivaCents) } : {}),
+      ...(auth ? { withholdingAuthorization: auth } : {}),
+    };
+  } else if(data.advanceId) {
     const advance=await c.get("clientAdvances",data.advanceId);
     if(advance.clientId!==charge.clientId || advance.status==="anulado" || amount>cents(advance.remaining)) throw new HttpError(409,"Anticipo insuficiente o de otro cliente.");
     const remaining=cents(advance.remaining)-amount;
@@ -194,7 +214,7 @@ async function payCharge(c: Context, data: Row) {
     if(!data.bankAccountId) throw new HttpError(400,"Selecciona la cuenta de recepción, incluida caja para efectivo.");
     movementId=await c.bank(amount,data.bankAccountId,id,{date,category:"cobro_cliente",description:`Abono ${charge.invoiceNumber}`,paymentMethod:data.method||"transferencia",referenceNumber:reference,invoiceId:charge.invoiceId||null,chargeId:charge.id});
   }
-  const payment={id,date,amount:money(amount),method:data.method||"transferencia",reference,...(typeof data.notes === "string" && data.notes.trim() ? { notes: data.notes.trim().slice(0, 500) } : {}),...(data.bankAccountId?{bankAccountId:data.bankAccountId}:{}),...(movementId?{movementId}:{}),...(data.advanceId?{advanceId:data.advanceId}:{})};
+  const payment={id,date,amount:money(amount),method:isWithholding ? "Retención de Cliente (SRI)" : (data.method||"transferencia"),reference,...(typeof data.notes === "string" && data.notes.trim() ? { notes: data.notes.trim().slice(0, 500) } : {}),...(!isWithholding && data.bankAccountId?{bankAccountId:data.bankAccountId}:{}),...(movementId?{movementId}:{}),...(!isWithholding && data.advanceId?{advanceId:data.advanceId}:{}),...withholdingMeta};
   const remaining=chargeBalance(charge)-amount;
   const paymentDate = validDate(charge.paymentDate) && charge.paymentDate > date ? charge.paymentDate : date;
   c.put("monthlyCharges",{...charge,paidAmount:money(cents(charge.paidAmount??(charge.status==="pagado"?charge.total:0))+amount),balanceRemaining:money(remaining),status:remaining?"parcial":"pagado",paymentDate,payments:[...(charge.payments||[]),payment]});
@@ -331,6 +351,11 @@ async function issueSale(c: Context, input: Row) {
 }
 
 async function releaseApplication(c:Context,charge:Row,payment:Row) {
+  if (payment.entryType === "withholding") {
+    const application=await c.get("paymentApplications",payment.id,false);
+    c.put("paymentApplications",{...application,id:payment.id,paymentId:payment.id,chargeId:charge.id,clientId:charge.clientId,amount:payment.amount,status:"reversed",reversedAt:new Date().toISOString()});
+    return;
+  }
   const advance=payment.advanceId?await c.get("clientAdvances",payment.advanceId):null;
   if(advance) {
     if(advance.clientId!==charge.clientId)throw new HttpError(409,"Aplicación histórica de otro cliente.");
