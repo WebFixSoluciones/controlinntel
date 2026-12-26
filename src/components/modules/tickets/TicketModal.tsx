@@ -21,15 +21,44 @@ interface TicketModalProps {
 const CUSTOM_TOPIC = "__custom__";
 
 export function TicketModal({ isOpen, onClose, initialClientId }: TicketModalProps) {
-  const { addTicket, clients, clientServices, ticketAssignees, ticketSubjects, ticketDepartments, currentUser } = useApp();
+  const { addTicket, clients, clientServices, ticketAssignees, staffDirectory, ticketSubjects, ticketDepartments, currentUser } = useApp();
   const { showError, showSuccess } = useToast();
   const savingTicket = useRef(false);
   const [isSavingTicket, setIsSavingTicket] = useState(false);
+
+  const assignableUsers = useMemo(() => {
+    const source = ticketAssignees.length > 0 ? ticketAssignees : staffDirectory;
+    const map = new Map<string, { uid: string; displayName: string; role: string }>();
+    for (const u of source) {
+      if (!u?.displayName) continue;
+      if (!map.has(u.displayName)) {
+        map.set(u.displayName, { uid: u.uid, displayName: u.displayName, role: String(u.role || "") });
+      }
+    }
+    if (currentUser?.displayName && !map.has(currentUser.displayName)) {
+      map.set(currentUser.displayName, {
+        uid: currentUser.uid,
+        displayName: currentUser.displayName,
+        role: String(currentUser.accessRoleName || currentUser.role || ""),
+      });
+    }
+    return [...map.values()];
+  }, [ticketAssignees, staffDirectory, currentUser]);
+
+  const defaultAssigneeName = useMemo(
+    () =>
+      assignableUsers.find((u) => u.role === "tecnico" || u.role === "soporte" || u.role === "admin")?.displayName ||
+      assignableUsers[0]?.displayName ||
+      currentUser?.displayName ||
+      "",
+    [assignableUsers, currentUser]
+  );
 
   const [clientId, setClientId] = useState(() => initialClientId || clients[0]?.id || "");
   const [clientSearch, setClientSearch] = useState("");
   const [isClientSearchOpen, setIsClientSearchOpen] = useState(false);
   const clientDropdownRef = useRef<HTMLDivElement>(null);
+  const [departmentManuallySelected, setDepartmentManuallySelected] = useState(false);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -62,11 +91,31 @@ export function TicketModal({ isOpen, onClose, initialClientId }: TicketModalPro
   const [selectedServiceId, setSelectedServiceId] = useState("");
   const [description, setDescription] = useState("");
   const [priority, setPriority] = useState<TicketPriority>("media");
-  const [assignedToName, setAssignedToName] = useState(
-    ticketAssignees.find((u) => u.role === "tecnico" || u.role === "soporte" || u.role === "admin")?.displayName ||
-    ticketAssignees[0]?.displayName ||
-    ""
-  );
+  const [assignedToName, setAssignedToName] = useState(defaultAssigneeName);
+
+  // Reiniciar completamente el formulario cada vez que se abre el modal
+  // para poder crear múltiples tickets seguidos del mismo cliente sin arrastrar datos previos.
+  useEffect(() => {
+    if (!isOpen) return;
+    setClientId(initialClientId || clients[0]?.id || "");
+    setClientSearch("");
+    setIsClientSearchOpen(false);
+    setSelectedTopic(ticketSubjects[0]?.id || CUSTOM_TOPIC);
+    setCustomTitle("");
+    setDepartment("");
+    setDepartmentManuallySelected(false);
+    setDescription("");
+    setPriority("media");
+    setAssignedToName(defaultAssigneeName);
+  }, [isOpen, initialClientId]);
+
+  // Mantener un asignado válido cuando la lista termina de cargar
+  useEffect(() => {
+    if (!isOpen) return;
+    if (!assignedToName && defaultAssigneeName) {
+      setAssignedToName(defaultAssigneeName);
+    }
+  }, [isOpen, assignedToName, defaultAssigneeName]);
 
   const selectedClient = useMemo(() => clients.find((c) => c.id === clientId), [clients, clientId]);
   const availableServices = useMemo(
@@ -109,9 +158,11 @@ export function TicketModal({ isOpen, onClose, initialClientId }: TicketModalPro
 
   const handleTopicChange = (topicId: string) => {
     setSelectedTopic(topicId);
-    const found = ticketSubjects.find((s) => s.id === topicId);
-    if (found) {
-      setDepartment(found.defaultDepartment);
+    if (!departmentManuallySelected) {
+      const found = ticketSubjects.find((s) => s.id === topicId);
+      if (found) {
+        setDepartment(found.defaultDepartment);
+      }
     }
   };
 
@@ -140,11 +191,11 @@ export function TicketModal({ isOpen, onClose, initialClientId }: TicketModalPro
       }
       const client = selectedClient;
       const service = availableServices.find((s) => s.id === selectedServiceId);
-      const assignedUser = ticketAssignees.find((u) => u.displayName === assignedToName);
+      const assignedUser = assignableUsers.find((u) => u.displayName === assignedToName);
 
       savingTicket.current = true;
       setIsSavingTicket(true);
-      await addTicket({
+      const created = await addTicket({
         clientId,
         clientName: client?.businessName || "Cliente Desconocido",
         clientEmail: client?.email,
@@ -163,7 +214,13 @@ export function TicketModal({ isOpen, onClose, initialClientId }: TicketModalPro
         category: currentSubject?.category || "otro",
       });
 
-      showSuccess("Ticket creado", "La incidencia quedó registrada en el departamento seleccionado.");
+      const deptName = activeDepartments.find((d) => d.id === selectedDepartment)?.name;
+      showSuccess(
+        created?.ticketNumber ? `Ticket ${created.ticketNumber} creado` : "Ticket creado",
+        deptName
+          ? `La incidencia quedó registrada en el departamento ${deptName}.`
+          : "La incidencia quedó registrada en el departamento seleccionado."
+      );
       onClose();
     } catch (error) {
       window.dispatchEvent(new CustomEvent("inntel:error", { detail: error instanceof Error ? error.message : "No se pudo guardar." }));
@@ -304,7 +361,10 @@ export function TicketModal({ isOpen, onClose, initialClientId }: TicketModalPro
               </div>
               <select id="ticket-destination" required
                 value={selectedDepartment}
-                onChange={(e) => setDepartment(e.target.value as TicketDepartment)}
+                onChange={(e) => {
+                  setDepartment(e.target.value as TicketDepartment);
+                  setDepartmentManuallySelected(true);
+                }}
                 className="w-full bg-white border border-[#e2e8f0] rounded-lg px-3 py-2 font-semibold text-[#0b1c30] focus:border-[#004ac6] focus:outline-none"
               >
                 {!activeDepartments.length && <option value="">Sin departamentos activos</option>}
@@ -339,9 +399,9 @@ export function TicketModal({ isOpen, onClose, initialClientId }: TicketModalPro
                 onChange={(e) => setAssignedToName(e.target.value)}
                 className="w-full bg-white border border-[#e2e8f0] rounded-lg px-3 py-2 font-semibold text-[#0b1c30] focus:border-[#004ac6] focus:outline-none"
               >
-                {ticketAssignees.map((u) => (
+                {assignableUsers.map((u) => (
                   <option key={u.uid} value={u.displayName}>
-                    {u.displayName} ({u.role.toUpperCase()})
+                    {u.displayName}{u.role ? ` (${u.role.toUpperCase()})` : ""}
                   </option>
                 ))}
               </select>

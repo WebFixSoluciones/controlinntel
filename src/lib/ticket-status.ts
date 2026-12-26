@@ -8,7 +8,7 @@ export function isEarlierDuplicateCandidate(ticket: Partial<Ticket>, original: P
   const originalTime = Date.parse(original.createdAt || "");
   return Boolean(ticket.clientId) && original.id !== ticket.id && Boolean(original.ticketNumber)
     && originalTime < Date.parse(ticket.createdAt || "")
-    && (["clientId", "serviceId", "nodeName", "title", "description"] as const).every(field =>
+    && (["clientId", "department", "serviceId", "nodeName", "title", "description"] as const).every(field =>
       String(original[field] ?? "").trim() === String(ticket[field] ?? "").trim());
 }
 

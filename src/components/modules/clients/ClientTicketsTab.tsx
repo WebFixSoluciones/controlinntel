@@ -1,6 +1,7 @@
 "use client";
 
-import {canRoleAction} from "@/lib/permissions";
+import { canRoleAction } from "@/lib/permissions";
+import { departmentLabel } from "@/lib/ticket-departments";
 import React, { useState, useMemo } from "react";
 import { useApp } from "@/lib/state";
 import { useToast } from "@/lib/toast-context";
@@ -23,7 +24,7 @@ interface ClientTicketsTabProps {
 }
 
 export function ClientTicketsTab({ client }: ClientTicketsTabProps) {
-  const { tickets, currentUser } = useApp();
+  const { tickets, ticketDepartments, currentUser } = useApp();
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [resolveOnOpen, setResolveOnOpen] = useState(false);
@@ -47,7 +48,9 @@ export function ClientTicketsTab({ client }: ClientTicketsTabProps) {
 
   const displayedTickets = useMemo(() => {
     const base = filterMode === "abiertos" ? openTickets : clientTickets;
-    const sorted = [...base].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+    const sorted = [...base].sort(
+      (a, b) => (Date.parse(b.createdAt || "") || 0) - (Date.parse(a.createdAt || "") || 0)
+    );
     if (!ticketSearch.trim()) return sorted;
     const q = ticketSearch.trim().toLowerCase();
     return sorted.filter(
@@ -263,8 +266,10 @@ export function ClientTicketsTab({ client }: ClientTicketsTabProps) {
                     {/* Asunto / Incidencia */}
                     <td className="py-3.5 px-4">
                       <span className="font-bold text-slate-900 block truncate">{t.title}</span>
-                      <div className="mt-0.5 flex items-center gap-2 text-[10px] text-slate-400 capitalize truncate">
-                        <span>{t.category ? t.category.replace("_", " ") : "Soporte"}</span>
+                      <div className="mt-0.5 flex items-center gap-2 text-[10px] text-slate-400 truncate">
+                        <span className="font-semibold text-[#004ac6]">
+                          {departmentLabel(ticketDepartments, t.department)}
+                        </span>
                         {t.nodeName && t.nodeName.trim().toLowerCase() !== "sin configurar" && <span>• {t.nodeName}</span>}
                         {t.serviceName && <span className="ui-emphasis">• {t.serviceName}</span>}
                       </div>

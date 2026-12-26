@@ -248,7 +248,7 @@ interface AppContextType {
   updateClientDocument: (id: string, updates: Partial<ClientDocumentFile>) => Promise<void>;
   deleteClientDocument: (id: string) => Promise<void>;
 
-  addTicket: (ticket: Omit<Ticket, "id" | "ticketNumber" | "createdAt">) => Promise<void>;
+  addTicket: (ticket: Omit<Ticket, "id" | "ticketNumber" | "createdAt">) => Promise<Ticket>;
   updateTicketStatus: (id: string, status: Ticket["status"], notes?: string) => Promise<void>;
   updateTicketDetails: (id: string, updates: Partial<Ticket>) => Promise<void>;
   replyToTicket: (id: string, body: string, isInternal?: boolean, newStatus?: TicketStatus) => Promise<void>;
@@ -1563,13 +1563,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setClientDocuments((prev) => prev.filter((d) => d.id !== id));
   };
 
-  const addTicket = async (ticketData: Omit<Ticket, "id" | "ticketNumber" | "createdAt">) => {
+  const addTicket = async (ticketData: Omit<Ticket, "id" | "ticketNumber" | "createdAt">): Promise<Ticket> => {
     const { key, operationId } = await pendingOperation("createTicket", ticketData);
-    const { result } = await api<{ result: Ticket }>("/api/data", { action: "createTicket", operationId, data: ticketData });
-    setTickets(prev => prev.some(ticket => ticket.id === result.id)
-      ? prev.map(ticket => ticket.id === result.id ? result : ticket)
-      : [result, ...prev]);
-    sessionStorage.removeItem(key);
+    try {
+      const { result } = await api<{ result: Ticket }>("/api/data", { action: "createTicket", operationId, data: ticketData });
+      setTickets(prev => prev.some(ticket => ticket.id === result.id)
+        ? prev.map(ticket => ticket.id === result.id ? result : ticket)
+        : [result, ...prev]);
+      sessionStorage.removeItem(key);
+      return result;
+    } catch (error) {
+      if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
+        sessionStorage.removeItem(key);
+      }
+      throw error;
+    }
   };
 
   const replyToTicket = async (
