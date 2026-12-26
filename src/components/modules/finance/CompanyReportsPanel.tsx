@@ -6,6 +6,7 @@ import { DocumentTablePagination, useDocumentPagination } from "@/components/ui/
 
 import { useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
+import { ArrowLeft, ExternalLink, Eye, X } from "lucide-react";
 import { useApp } from "@/lib/state";
 import { companyPeriodReport, reportNet, purchaseBalance } from "@/lib/company-reporting";
 import { expenseCategoriesWithDefaults } from "@/lib/expense-categories";
@@ -26,11 +27,25 @@ type Tab = "resumen" | "clientes" | "ventas" | "compras" | "gastos" | "caja" | "
 const button = "rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold hover:bg-slate-50";
 const field = "min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs";
 const cn = (...classes: Parameters<typeof clsx>) => twMerge(clsx(...classes));
+const validTabs: ReadonlySet<Tab> = new Set(["resumen", "clientes", "ventas", "compras", "gastos", "caja", "detalle", "pagos"]);
+const tabTitles: Record<Tab, string> = {
+  resumen: "Reportes de la empresa",
+  clientes: "Clientes y servicios",
+  ventas: "Reporte de ventas",
+  compras: "Reporte de compras",
+  gastos: "Reporte de gastos",
+  pagos: "Pagos recibidos",
+  caja: "Caja y bancos",
+  detalle: "Detalle financiero",
+};
 export function CompanyReportsPanel({ from, to, onPeriodChange, children }: { from: string; to: string; onPeriodChange: (from: string, to: string) => void; children: ReactNode }) {
   const source = useApp(), { showError } = useToast();
   const searchParams = useSearchParams();
-  const requestedTab = searchParams.get("reporte");
-  const [tab, setTab] = useState<Tab>(() => requestedTab === "pagos" || requestedTab === "caja" ? requestedTab : "resumen"), [search, setSearch] = useState(""), [status, setStatus] = useState("");
+  const requestedTab = searchParams.get("reporte") as Tab | null;
+  const isStandalone = searchParams.get("vista") === "solo";
+  const [tab, setTab] = useState<Tab>(() => (requestedTab && validTabs.has(requestedTab) ? requestedTab : "resumen"));
+  const [search, setSearch] = useState(""), [status, setStatus] = useState(""), [bankFilter, setBankFilter] = useState("");
+  const [selectedBankId, setSelectedBankId] = useState<string | null>(null);
   const root = useRef<HTMLDivElement>(null), report = companyPeriodReport(source, from, to);
   const canExport = canUser(source.currentUser, "finanzas", "canExportReports"), canCosts = canUser(source.currentUser, "inventarios", "canViewCosts");
   const partial = report.missingCosts > 0 || report.unknownPurchases > 0 || report.duplicateExpenses > 0 || report.needsExpenseReview;
@@ -72,29 +87,73 @@ export function CompanyReportsPanel({ from, to, onPeriodChange, children }: { fr
     }));
   }
   const states = [...new Set(rows.map(row => String(row.status || row.paymentStatus || row.type || "")))].filter(Boolean);
+  const bankNamesInTab = tab === "caja" ? [...new Set(rows.map(row => String(row.bankAccountName || "")).filter(Boolean))].sort() : [];
   const matches = createSearchMatcher(search);
-  const filteredRows = rows.filter(row => (!status || String(row.status || row.paymentStatus || row.type) === status) && matches(row.clientRuc, row.supplierRuc, ...columns.map(column => row[column.key])));
-  const documentsTab = tab === "ventas" || tab === "compras" || tab === "gastos";
+  const filteredRows = rows.filter(row =>
+    (!status || String(row.status || row.paymentStatus || row.type) === status) &&
+    (tab !== "caja" || !bankFilter || String(row.bankAccountName || "") === bankFilter) &&
+    matches(row.clientRuc, row.supplierRuc, ...columns.map(column => row[column.key]))
+  );
+  const paginatedTab = tab === "ventas" || tab === "compras" || tab === "gastos" || tab === "caja";
   const sortColumn = tab === "ventas" || tab === "compras" ? "documentNumber" : tab === "gastos" ? "expenseDate" : tab === "caja" ? "date" : undefined;
-  const documentsPage = useDocumentPagination(filteredRows, [tab, from, to, search, status]);
+  const documentsPage = useDocumentPagination(filteredRows, [tab, from, to, search, status, bankFilter]);
+  const selectedBank = tab === "caja" && selectedBankId ? report.banks.find(bank => bank.id === selectedBankId) || null : null;
+  const selectedBankMovements = selectedBank
+    ? report.movements.filter(m => m.bankAccountId === selectedBank.id || m.bankAccountName === selectedBank.bankName)
+    : [];
+  const cashIncoming = tab === "caja" ? filteredRows.filter(row => row.type === "Ingreso").reduce((sum, row) => sum + Number(row.amount || 0), 0) : 0;
+  const cashOutgoing = tab === "caja" ? filteredRows.filter(row => row.type === "Egreso").reduce((sum, row) => sum + Number(row.amount || 0), 0) : 0;
+  const cashNet = cashIncoming - cashOutgoing;
   const exportFile = async (format: "csv" | "xlsx") => { try { await downloadReport(filteredRows, columns, `Reporte_empresa_${tab}`, format, criteria); } catch { showError("No se pudo exportar", "Inténtalo nuevamente."); } };
   const exportBanks = async () => { try { await downloadReport(report.banks, [{ key: "bankName", label: "Cuenta" }, { key: "accountNumber", label: "Número" }, { key: "status", label: "Estado" }, { key: "opening", label: "Saldo al inicio", money: true }, { key: "closing", label: "Saldo al cierre", money: true }, { key: "current", label: "Saldo actual", money: true }], "Reporte_saldos_bancos", "xlsx", `Desde ${from || "inicio"} hasta ${to || "sin límite"}; todas las cuentas. Saldos reconstruidos con movimientos registrados.${limited ? " Vista limitada por permisos." : ""}${report.undatedBankMovements ? " Hay movimientos sin fecha; reconstrucción incompleta." : ""}`); } catch { showError("No se pudo exportar", "Inténtalo nuevamente."); } };
   const invalid = Boolean(from && to && from > to);
   return <div ref={root} className="w-full min-w-0 max-w-full space-y-4 text-xs">
     {tab !== "pagos" && limited &&
       <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-800">Vista parcial según los permisos de tu perfil.</p>}
-    <section className="rounded-xl border border-slate-200 bg-white p-4">
-      <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-base font-semibold">Reportes de la empresa</h2>
-        {canExport && tab !== "clientes" && tab !== "detalle" && tab !== "pagos" && <div className="flex flex-wrap gap-2 print:hidden"><button disabled={invalid} className={button} onClick={() => void exportFile("xlsx")}>Excel</button><button disabled={invalid} className={button} onClick={() => void exportFile("csv")}>CSV</button><button disabled={invalid} className={button} onClick={() => printHtmlElement(root.current, "Reporte de empresa", "a4", { orientation: "landscape", report: true })}>Imprimir / PDF</button></div>}
+    <section className="w-full min-w-0 max-w-full overflow-hidden rounded-xl border border-slate-200 bg-white p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          {isStandalone && (
+            <a href="/finanzas?sub=reportes" className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 print:hidden">
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Todos los reportes</span>
+            </a>
+          )}
+          <h2 className="text-base font-semibold">{isStandalone ? tabTitles[tab] : "Reportes de la empresa"}</h2>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 print:hidden">
+          {!isStandalone && (tab === "caja" || tab === "clientes") && (
+            <a
+              href={`/finanzas?sub=reportes&reporte=${tab}&vista=solo`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-[#004ac6] hover:bg-blue-100"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              <span>Abrir en ventana propia</span>
+            </a>
+          )}
+          {canExport && tab !== "clientes" && tab !== "detalle" && tab !== "pagos" && (
+            <>
+              <button type="button" disabled={invalid} className={button} onClick={() => void exportFile("xlsx")}>Excel</button>
+              <button type="button" disabled={invalid} className={button} onClick={() => void exportFile("csv")}>CSV</button>
+              <button type="button" disabled={invalid} className={button} onClick={() => printHtmlElement(root.current, isStandalone ? tabTitles[tab] : "Reporte de empresa", "a4", { orientation: "landscape", report: true })}>Imprimir / PDF</button>
+            </>
+          )}
+        </div>
       </div>
       <div className="mt-4 flex flex-wrap items-end gap-3 print:hidden">
         <label className="grid gap-1 font-semibold">Desde<input aria-label="Reportes desde" type="date" value={from} onChange={event => onPeriodChange(event.target.value, to)} className={field} /></label>
         <label className="grid gap-1 font-semibold">Hasta<input aria-label="Reportes hasta" type="date" value={to} onChange={event => onPeriodChange(from, event.target.value)} className={field} /></label>
-        <button className={button} onClick={() => onPeriodChange(getEcuadorDate().slice(0, 7) + "-01", getEcuadorDate())}>Este mes</button><button className={button} onClick={() => onPeriodChange(getEcuadorDate().slice(0, 4) + "-01-01", getEcuadorDate())}>Este año</button><button className={button} onClick={() => onPeriodChange("", "")}>Todo el historial</button>
+        <button type="button" className={button} onClick={() => onPeriodChange(getEcuadorDate().slice(0, 7) + "-01", getEcuadorDate())}>Este mes</button>
+        <button type="button" className={button} onClick={() => onPeriodChange(getEcuadorDate().slice(0, 4) + "-01-01", getEcuadorDate())}>Este año</button>
+        <button type="button" className={button} onClick={() => onPeriodChange("", "")}>Todo el historial</button>
       </div>
       {tab !== "pagos" && <p className="mt-3 hidden text-slate-500 print:block">{criteria}</p>}
     </section>
-    <nav className="flex min-w-0 max-w-full gap-2 overflow-x-auto pb-1 sm:flex-wrap print:hidden" aria-label="Secciones de reportes">{([ ["resumen", "Resultados"], ["clientes", "Clientes y servicios"], ["ventas", "Ventas"], ["compras", "Compras"], ["gastos", "Gastos"], ["pagos", "Pagos recibidos"], ["caja", "Caja y bancos"], ["detalle", "Detalle financiero"] ] as [Tab, string][]).map(([id, label]) => <button key={id} aria-pressed={tab === id} onClick={() => { setTab(id); setStatus(""); setSearch(""); }} className={cn(button, "shrink-0", tab === id && "border-blue-600 bg-blue-50 text-[#004ac6]")}>{label}</button>)}</nav>
+    {!isStandalone && (
+      <nav className="flex min-w-0 max-w-full gap-2 overflow-x-auto pb-1 sm:flex-wrap print:hidden" aria-label="Secciones de reportes">{([ ["resumen", "Resultados"], ["clientes", "Clientes y servicios"], ["ventas", "Ventas"], ["compras", "Compras"], ["gastos", "Gastos"], ["pagos", "Pagos recibidos"], ["caja", "Caja y bancos"], ["detalle", "Detalle financiero"] ] as [Tab, string][]).map(([id, label]) => <button type="button" key={id} aria-pressed={tab === id} onClick={() => { setTab(id); setStatus(""); setSearch(""); setBankFilter(""); setSelectedBankId(null); }} className={cn(button, "shrink-0", tab === id && "border-blue-600 bg-blue-50 text-[#004ac6]")}>{label}</button>)}</nav>
+    )}
     {invalid ? <p role="alert" className="rounded-lg bg-rose-50 p-3 text-rose-700">La fecha Desde no puede ser posterior a Hasta.</p> : tab === "pagos" ? <ReceivedPaymentsReport from={from} to={to} /> : tab === "clientes" ? <ClientCommercialReport from={from} to={to} /> : tab === "detalle" ? <><p className="text-slate-500">Los movimientos y documentos respetan el período. Las cuentas por cobrar y pagar de este detalle muestran el saldo actual de los documentos del período; el resumen global incluye toda la cartera actual.</p>{children}</> : <>
       {tab === "resumen" && <>
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4 print:grid-cols-4 tabular-nums">{[["Ventas netas sin IVA", report.netSales], ["Gastos registrados", report.opex], [`Resultado operativo ${partial ? "parcial" : "estimado"}`, canCosts ? report.operatingResult : null], ["Flujo neto de caja", report.cashFlow]].map(([label, value]) => <div key={String(label)} className="min-w-0 rounded-xl border border-slate-200 bg-white p-4"><p className="text-slate-500">{label}</p><strong className={`mt-2 block text-xl [overflow-wrap:anywhere] ${typeof value === "number" && value < 0 ? "text-rose-700" : "text-[#004ac6]"}`}>{typeof value === "number" ? `$${value.toFixed(2)}` : "Sin permiso de costos"}</strong></div>)}</div>
@@ -113,34 +172,223 @@ export function CompanyReportsPanel({ from, to, onPeriodChange, children }: { fr
           </div>
         </details>
       </>}
-      <section className="w-full min-w-0 max-w-full overflow-hidden rounded-xl border border-slate-200 bg-white p-4">
-        <div className="mb-3 flex flex-wrap gap-2 print:hidden"><input aria-label="Buscar en reporte de empresa" placeholder="Buscar en este reporte" value={search} onChange={event => setSearch(event.target.value)} className={`${field} flex-1`} />{states.length > 0 && <select aria-label="Estado del reporte" value={status} onChange={event => setStatus(event.target.value)} className={field}><option value="">Todos los estados</option>{states.map(value => <option key={value}>{value}</option>)}</select>}</div>
-        <div role="region" aria-label="Datos del reporte de empresa" tabIndex={0} className="max-w-full overflow-x-auto">
-          <table className="w-full min-w-[42rem] text-left print:min-w-0 print:table-fixed">
-            <thead className="bg-slate-50"><tr>{columns.map(column => <th scope="col" key={column.key} aria-sort={column.key === sortColumn ? "descending" : undefined} className="p-3 print:p-1">{column.label}</th>)}</tr></thead>
-            <tbody className="divide-y divide-slate-100">
-              {filteredRows.map((row, index) => <tr key={String(row.id || index)} className={documentsTab ? documentsPage.printableRowClass(index) : undefined}>
-                {columns.map(column => {
-                  const value = row[column.key];
-                  const display = column.money && typeof value === "number"
-                    ? `$${value.toFixed(2)}`
-                    : column.date && value ? String(value).slice(0, 10) : String(value ?? "—");
-                  const emphasis = ["clientName", "supplierName", "total", "amount"].includes(column.key);
-                  const isStatus = ["status", "paymentStatus"].includes(column.key);
-                  return <td key={column.key} className={cn("p-3 align-top [overflow-wrap:anywhere] print:break-words print:p-1", emphasis && "ui-emphasis")}>
-                    {isStatus ? <Badge>{display}</Badge> : display}
-                  </td>;
-                })}
-              </tr>)}
-              {!filteredRows.length && <tr><td colSpan={columns.length} className="p-8 text-center">Sin registros con estos filtros.</td></tr>}
-            </tbody>
-          </table>
+      {tab === "caja" && (
+        <div className="grid gap-3 grid-cols-2 xl:grid-cols-4 print:grid-cols-4 tabular-nums">
+          <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-4">
+            <p className="text-slate-500">Entradas filtradas</p>
+            <strong className="mt-1.5 block text-lg font-mono text-emerald-700 [overflow-wrap:anywhere]">${cashIncoming.toFixed(2)}</strong>
+          </div>
+          <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-4">
+            <p className="text-slate-500">Salidas filtradas</p>
+            <strong className="mt-1.5 block text-lg font-mono text-rose-700 [overflow-wrap:anywhere]">${cashOutgoing.toFixed(2)}</strong>
+          </div>
+          <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-4">
+            <p className="text-slate-500">Flujo neto filtrado</p>
+            <strong className={`mt-1.5 block text-lg font-mono [overflow-wrap:anywhere] ${cashNet < 0 ? "text-rose-700" : "text-[#004ac6]"}`}>${cashNet.toFixed(2)}</strong>
+          </div>
+          <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-4">
+            <p className="text-slate-500">Saldo actual bancos y cajas</p>
+            <strong className="mt-1.5 block text-lg font-mono text-[#004ac6] [overflow-wrap:anywhere]">
+              {canViewBalances ? `$${report.liquidity.toFixed(2)}` : "Restringido"}
+            </strong>
+          </div>
         </div>
-        {documentsTab && <DocumentTablePagination {...documentsPage.controls} />}
-        {tab !== "resumen" && <p className="mt-3 font-semibold">{filteredRows.length} registro(s) · {tab === "caja" ? <>Entradas: ${filteredRows.filter(row => row.type === "ingreso").reduce((sum, row) => sum + Number(row.amount), 0).toFixed(2)} · Salidas: ${filteredRows.filter(row => row.type === "egreso").reduce((sum, row) => sum + Number(row.amount), 0).toFixed(2)} · Neto: ${filteredRows.reduce((sum, row) => sum + (row.type === "ingreso" ? 1 : -1) * Number(row.amount), 0).toFixed(2)}</> : <>Total filtrado: ${filteredRows.reduce((sum, row) => sum + Number(row.total ?? row.amount ?? 0), 0).toFixed(2)}</>}</p>}
+      )}
+      <section className="w-full min-w-0 max-w-full overflow-hidden rounded-xl border border-slate-200 bg-white p-4">
+        <div className="mb-3 flex flex-wrap gap-2 print:hidden">
+          <input aria-label="Buscar en reporte de empresa" placeholder="Buscar en este reporte" value={search} onChange={event => setSearch(event.target.value)} className={`${field} flex-1 min-w-44`} />
+          {states.length > 0 && (
+            <select aria-label="Estado del reporte" value={status} onChange={event => setStatus(event.target.value)} className={field}>
+              <option value="">{tab === "caja" ? "Todos los movimientos" : "Todos los estados"}</option>
+              {states.map(value => <option key={value}>{value}</option>)}
+            </select>
+          )}
+          {tab === "caja" && bankNamesInTab.length > 0 && (
+            <select aria-label="Filtrar por cuenta bancaria o caja" value={bankFilter} onChange={event => setBankFilter(event.target.value)} className={field}>
+              <option value="">Todas las cuentas</option>
+              {bankNamesInTab.map(name => <option key={name} value={name}>{name}</option>)}
+            </select>
+          )}
+        </div>
+        <div className="w-full max-w-full overflow-hidden rounded-lg border border-slate-200">
+          <div role="region" aria-label="Datos del reporte de empresa" tabIndex={0} className="w-full max-w-full overflow-x-auto">
+            <table className="w-full min-w-[42rem] text-left print:min-w-0 print:table-fixed">
+              <thead className="bg-[#f8f9ff] text-[#004ac6] border-b border-slate-200"><tr>{columns.map(column => <th scope="col" key={column.key} aria-sort={column.key === sortColumn ? "descending" : undefined} className="p-3 font-bold print:p-1">{column.label}</th>)}</tr></thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredRows.map((row, index) => <tr key={String(row.id || index)} className={cn("hover:bg-[#f8f9ff]/70", paginatedTab ? documentsPage.printableRowClass(index) : undefined)}>
+                  {columns.map(column => {
+                    const value = row[column.key];
+                    const display = column.money && typeof value === "number"
+                      ? `$${value.toFixed(2)}`
+                      : column.date && value ? String(value).slice(0, 10) : String(value ?? "—");
+                    const emphasis = ["clientName", "supplierName", "total", "amount"].includes(column.key);
+                    const isStatus = ["status", "paymentStatus"].includes(column.key);
+                    return <td key={column.key} className={cn("p-3 align-top [overflow-wrap:anywhere] print:break-words print:p-1", emphasis && "ui-emphasis")}>
+                      {isStatus ? <Badge>{display}</Badge> : display}
+                    </td>;
+                  })}
+                </tr>)}
+                {!filteredRows.length && <tr><td colSpan={columns.length} className="p-8 text-center">Sin registros con estos filtros.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+          {paginatedTab && <DocumentTablePagination {...documentsPage.controls} />}
+        </div>
+        {tab !== "resumen" && <p className="mt-3 font-semibold">{filteredRows.length} registro(s) · {tab === "caja" ? <>Entradas: ${cashIncoming.toFixed(2)} · Salidas: ${cashOutgoing.toFixed(2)} · Neto: ${cashNet.toFixed(2)}</> : <>Total filtrado: ${filteredRows.reduce((sum, row) => sum + Number(row.total ?? row.amount ?? 0), 0).toFixed(2)}</>}</p>}
       </section>
       {tab === "caja" && report.undatedBankMovements > 0 && <p role="status" className="rounded-lg bg-amber-50 p-3 text-amber-900">Hay {report.undatedBankMovements} movimiento(s) bancario(s) sin fecha válida. Los saldos históricos requieren conciliación.</p>}
-      {tab === "caja" && canViewBalances && <section className="rounded-xl border border-slate-200 bg-white p-4"><div className="mb-2 flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">Saldos de bancos y cajas del período</h3>{canExport && <button className={`${button} print:hidden`} onClick={() => void exportBanks()}>Excel de saldos</button>}</div><p className="mb-3 text-slate-500">Reconstrucción desde el saldo actual y los movimientos registrados, incluidas transferencias y ajustes. Los registros históricos faltantes requieren conciliación.</p><div className="overflow-x-auto"><table className="w-full min-w-[36rem] text-left"><thead><tr><th className="p-2">Cuenta</th><th>Estado</th><th>Al inicio</th><th>Al cierre</th><th>Actual</th></tr></thead><tbody>{report.banks.map(bank => <tr key={bank.id}><td className="p-2">{bank.bankName} · {bank.accountNumber}</td><td>{bank.status}</td><td>${bank.opening.toFixed(2)}</td><td>${bank.closing.toFixed(2)}</td><td>${bank.current.toFixed(2)}</td></tr>)}</tbody></table></div></section>}
+      {tab === "caja" && canViewBalances && (
+        <section className="w-full min-w-0 max-w-full overflow-hidden rounded-xl border border-slate-200 bg-white p-4">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-semibold">Saldos de bancos y cajas del período</h3>
+            <div className="flex flex-wrap items-center gap-2 print:hidden">
+              <a
+                href="/finanzas?sub=bancos"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-[#004ac6] hover:bg-blue-50"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Administrar bancos</span>
+              </a>
+              {canExport && <button type="button" className={button} onClick={() => void exportBanks()}>Excel de saldos</button>}
+            </div>
+          </div>
+          <p className="mb-3 text-slate-500">Reconstrucción desde el saldo actual y los movimientos registrados, incluidas transferencias y ajustes. Haz clic en una cuenta para ver su detalle individual.</p>
+          <div className="w-full max-w-full overflow-x-auto rounded-lg border border-slate-200">
+            <table className="w-full min-w-[36rem] text-left">
+              <thead className="bg-[#f8f9ff] text-[#004ac6] border-b border-slate-200">
+                <tr>
+                  <th className="p-2.5 font-bold">Cuenta</th>
+                  <th className="p-2.5 font-bold">Estado</th>
+                  <th className="p-2.5 font-bold text-right">Al inicio</th>
+                  <th className="p-2.5 font-bold text-right">Al cierre</th>
+                  <th className="p-2.5 font-bold text-right">Actual</th>
+                  <th className="p-2.5 font-bold text-right print:hidden">Detalle</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {report.banks.map(bank => (
+                  <tr key={bank.id} className="hover:bg-[#f8f9ff]/70">
+                    <td className="p-2.5">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedBankId(bank.id)}
+                        className="text-left font-semibold text-[#004ac6] hover:underline cursor-pointer"
+                      >
+                        {bank.bankName} · {bank.accountNumber}
+                      </button>
+                    </td>
+                    <td className="p-2.5"><Badge>{bank.status}</Badge></td>
+                    <td className="p-2.5 text-right font-mono">${bank.opening.toFixed(2)}</td>
+                    <td className="p-2.5 text-right font-mono">${bank.closing.toFixed(2)}</td>
+                    <td className="p-2.5 text-right font-mono font-bold text-[#004ac6]">${bank.current.toFixed(2)}</td>
+                    <td className="p-2.5 text-right print:hidden">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedBankId(bank.id)}
+                        title="Ver detalle de esta cuenta"
+                        aria-label={`Ver detalle de ${bank.bankName}`}
+                        className="p-1.5 rounded-lg text-slate-500 hover:text-[#004ac6] hover:bg-blue-50 cursor-pointer"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+      {selectedBank && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 print:hidden"
+          onClick={() => setSelectedBankId(null)}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="bank-report-modal-title"
+            onClick={event => event.stopPropagation()}
+            className="max-h-[90dvh] w-full max-w-3xl overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-3 bg-[#004ac6] px-5 py-4 text-white">
+              <div className="min-w-0">
+                <h3 id="bank-report-modal-title" className="text-sm font-bold text-white truncate">
+                  {selectedBank.bankName} · {selectedBank.accountNumber}
+                </h3>
+                <p className="text-[11px] text-blue-100">Estado: {selectedBank.status} · Movimientos en el período: {selectedBankMovements.length}</p>
+              </div>
+              <button
+                type="button"
+                aria-label="Cerrar"
+                onClick={() => setSelectedBankId(null)}
+                className="p-1.5 rounded-lg text-white/80 hover:text-white hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-4 p-5 text-xs">
+              <div className="grid grid-cols-3 gap-3 tabular-nums">
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                  <span className="text-slate-500 block">Saldo al inicio</span>
+                  <strong className="mt-1 block text-sm font-mono">${selectedBank.opening.toFixed(2)}</strong>
+                </div>
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                  <span className="text-slate-500 block">Saldo al cierre</span>
+                  <strong className="mt-1 block text-sm font-mono">${selectedBank.closing.toFixed(2)}</strong>
+                </div>
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                  <span className="text-slate-500 block">Saldo actual</span>
+                  <strong className="mt-1 block text-sm font-mono text-[#004ac6]">${selectedBank.current.toFixed(2)}</strong>
+                </div>
+              </div>
+              <div className="max-h-72 overflow-y-auto rounded-lg border border-slate-200">
+                <table className="w-full text-left">
+                  <thead className="sticky top-0 bg-[#f8f9ff] text-[#004ac6] border-b border-slate-200">
+                    <tr>
+                      <th className="p-2.5 font-bold">Fecha</th>
+                      <th className="p-2.5 font-bold">Tipo</th>
+                      <th className="p-2.5 font-bold">Concepto</th>
+                      <th className="p-2.5 font-bold text-right">Importe</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {selectedBankMovements.length === 0 ? (
+                      <tr><td colSpan={4} className="p-6 text-center text-slate-500">Sin movimientos registrados para esta cuenta en el período.</td></tr>
+                    ) : selectedBankMovements.map((m, idx) => (
+                      <tr key={String(m.id || idx)}>
+                        <td className="p-2.5 whitespace-nowrap tabular-nums">{String(m.date || "").slice(0, 10) || "—"}</td>
+                        <td className="p-2.5"><Badge>{m.type === "ingreso" ? "Ingreso" : "Egreso"}</Badge></td>
+                        <td className="p-2.5 [overflow-wrap:anywhere]">{m.description || "—"}</td>
+                        <td className={`p-2.5 text-right font-mono font-semibold whitespace-nowrap ${m.type === "ingreso" ? "text-emerald-700" : "text-rose-700"}`}>
+                          {m.type === "ingreso" ? "+" : "-"}${Number(m.amount || 0).toFixed(2)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="flex justify-end gap-2 border-t border-slate-200 pt-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBankFilter(selectedBank.bankName);
+                    setSelectedBankId(null);
+                  }}
+                  className={button}
+                >
+                  Filtrar tabla por esta cuenta
+                </button>
+                <button type="button" onClick={() => setSelectedBankId(null)} className="rounded-lg bg-[#004ac6] hover:bg-[#003da6] px-4 py-2 text-xs font-bold text-white cursor-pointer">
+                  Cerrar
+                </button>
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
     </>}
   </div>;
 }
