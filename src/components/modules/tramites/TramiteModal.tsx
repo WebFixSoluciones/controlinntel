@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { useApp } from "@/lib/state";
 import { useToast } from "@/lib/toast-context";
 import { RegulatoryTramite } from "@/types";
@@ -51,9 +51,39 @@ export function TramiteModal({
     updateRegulatoryTramite,
     updateClientProjectTask,
     systemUsers,
+    staffDirectory,
+    ticketAssignees,
     currentUser,
   } = useApp();
   const { showSuccess, showError } = useToast();
+
+  const assignableUsers = useMemo(() => {
+    const source =
+      staffDirectory.length > 0
+        ? staffDirectory
+        : systemUsers.length > 0
+        ? systemUsers
+        : ticketAssignees;
+    const map = new Map<string, { uid: string; displayName: string; role: string }>();
+    for (const user of source) {
+      if (!user?.displayName) continue;
+      if (!map.has(user.displayName)) {
+        map.set(user.displayName, {
+          uid: user.uid,
+          displayName: user.displayName,
+          role: String(user.role || ""),
+        });
+      }
+    }
+    if (currentUser?.displayName && !map.has(currentUser.displayName)) {
+      map.set(currentUser.displayName, {
+        uid: currentUser.uid,
+        displayName: currentUser.displayName,
+        role: String(currentUser.accessRoleName || currentUser.role || ""),
+      });
+    }
+    return [...map.values()];
+  }, [staffDirectory, systemUsers, ticketAssignees, currentUser]);
 
   const [clientId, setClientId] = useState("");
   const [clientName, setClientName] = useState("");
@@ -69,7 +99,7 @@ export function TramiteModal({
   );
   const [entity, setEntity] = useState(ENTITY_OPTIONS[0]);
   const [dynamicStatus, setDynamicStatus] = useState<RegulatoryTramite["dynamicStatus"]>("ingresado");
-  const [assignedTo, setAssignedTo] = useState(currentUser.displayName || "Ing. Santiago Morales");
+  const [assignedTo, setAssignedTo] = useState(currentUser.displayName || "");
   const [priority, setPriority] = useState<RegulatoryTramite["priority"]>("normal");
   const [notes, setNotes] = useState("");
   const [statusUpdateNote, setStatusUpdateNote] = useState("");
@@ -109,7 +139,7 @@ export function TramiteModal({
       setSubmissionDate(new Date().toISOString().split("T")[0]);
       setEntity(ENTITY_OPTIONS[0]);
       setDynamicStatus("ingresado");
-      setAssignedTo(currentUser.displayName || "Ing. Santiago Morales");
+      setAssignedTo(currentUser.displayName || assignableUsers[0]?.displayName || "");
       setPriority("normal");
       setNotes("");
       setStatusUpdateNote("");
@@ -125,6 +155,7 @@ export function TramiteModal({
     clients,
     projects,
     currentUser,
+    assignableUsers,
   ]);
 
   if (!isOpen) return null;
@@ -481,11 +512,15 @@ export function TramiteModal({
               <select
                 value={assignedTo}
                 onChange={(e) => setAssignedTo(e.target.value)}
+                required
                 className="w-full bg-white border border-[#e2e8f0] rounded-xl px-3 py-2 font-semibold text-[#0b1c30] focus:ring-1 focus:ring-[#004ac6] focus:outline-hidden"
               >
-                {systemUsers.map((u) => (
+                {assignedTo && !assignableUsers.some((u) => u.displayName === assignedTo) && (
+                  <option value={assignedTo}>{assignedTo}</option>
+                )}
+                {assignableUsers.map((u) => (
                   <option key={u.uid} value={u.displayName}>
-                    {u.displayName} ({u.role})
+                    {u.displayName}{u.role ? ` (${u.role})` : ""}
                   </option>
                 ))}
               </select>

@@ -5,10 +5,10 @@ import { ActionIconButton } from "@/components/ui/ActionIconButton";
 import React, { useState, useMemo, useEffect } from "react";
 import { useApp } from "@/lib/state";
 import { useToast } from "@/lib/toast-context";
-import { ArcotelSubsystem, Client } from "@/types";
+import { ArcotelPolicy, ArcotelSubsystem, Client } from "@/types";
 import { sanitizeObjectTexts } from "@/lib/sanitize-text";
 import { emptyConcession } from "@/lib/arcotel-concession";
-import { addMonthsSafely, diffInCalendarDays, getEcuadorDate } from "@/lib/date-utils";
+import { diffInCalendarDays, getEcuadorDate } from "@/lib/date-utils";
 import { PoliciesList } from "./PoliciesList";
 import { PolicyModal } from "./PolicyModal";
 import { uploadStoredFile } from "@/lib/stored-file-upload";
@@ -76,6 +76,7 @@ export function ArcotelManager({ client, isEmbedded = false }: ArcotelManagerPro
   }, [activeConcession]);
 
   const [isPolicyModalOpen, setIsPolicyModalOpen] = useState(false);
+  const [editingPolicy, setEditingPolicy] = useState<ArcotelPolicy | null>(null);
   const [isAddingCustomField, setIsAddingCustomField] = useState(false);
   const [newFieldLabel, setNewFieldLabel] = useState("");
 
@@ -105,25 +106,61 @@ export function ArcotelManager({ client, isEmbedded = false }: ArcotelManagerPro
   );
   const [transformPeriod, setTransformPeriod] = useState("Septiembre 2026");
 
-  // Calculate Policy reminder countdown
+  // Calculate Policy reminder countdown:
+  // Prioriza las pólizas reales registradas en la pestaña "Pólizas" (sin sumar +1 año inventado).
+  // Si aún no hay pólizas registradas, usa directamente la fecha de vencimiento ingresada en Concesión.
   const policyReminderStatus = useMemo(() => {
+    const today = getEcuadorDate();
+    const scopedPolicies = (client ? policies.filter((p) => p.clientId === client.id) : policies)
+      .filter((p) => /^\d{4}-\d{2}-\d{2}$/.test(p.expirationDate || ""));
+
+    if (scopedPolicies.length > 0) {
+      const withDays = scopedPolicies.map((p) => ({
+        policy: p,
+        diffDays: diffInCalendarDays(today, p.expirationDate),
+      }));
+      const activeOrUpcoming = withDays
+        .filter((item) => item.diffDays >= 0)
+        .sort((a, b) => a.diffDays - b.diffDays);
+      const selected =
+        activeOrUpcoming[0] ||
+        [...withDays].sort((a, b) => b.policy.expirationDate.localeCompare(a.policy.expirationDate))[0];
+
+      const reminderThreshold =
+        selected.policy.reminderDays && selected.policy.reminderDays > 0
+          ? selected.policy.reminderDays
+          : activeConcession.reminderDays || 30;
+
+      return {
+        source: "policy" as const,
+        policyNumber: selected.policy.policyNumber,
+        expirationDate: selected.policy.expirationDate,
+        reminderDays: reminderThreshold,
+        daysRemaining: selected.diffDays,
+        isReminderTriggered: selected.diffDays <= reminderThreshold,
+        isExpired: selected.diffDays < 0,
+      };
+    }
+
     if (!activeConcession.lastPolicyDate) return null;
-    // One year policy validity by default (Ecuador timezone, calendar-safe)
-    const expirationDate = addMonthsSafely(activeConcession.lastPolicyDate, 12);
-    const diffDays = diffInCalendarDays(getEcuadorDate(), expirationDate);
+    const expirationDate = activeConcession.lastPolicyDate;
+    const diffDays = diffInCalendarDays(today, expirationDate);
     const reminderThreshold = activeConcession.reminderDays || 30;
 
     return {
+      source: "concession" as const,
+      policyNumber: undefined,
       expirationDate,
+      reminderDays: reminderThreshold,
       daysRemaining: diffDays,
       isReminderTriggered: diffDays <= reminderThreshold,
-      isExpired: diffDays <= 0,
+      isExpired: diffDays < 0,
     };
-  }, [activeConcession]);
+  }, [activeConcession, client, policies]);
 
   const handleSaveConcession = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (![15, 30, 45, 60].includes(concessionForm.reminderDays)) {
+    if (![15, 30, 45, 60, 90].includes(concessionForm.reminderDays)) {
       showError("Recordatorio requerido", "Selecciona con cuántos días de anticipación deseas recibir el recordatorio.");
       return;
     }
@@ -525,9 +562,18 @@ export function ArcotelManager({ client, isEmbedded = false }: ArcotelManagerPro
                       : "Póliza de Título Habilitante Vigente"}
                   </h4>
                   <p className="text-[11px] opacity-80">
-                    Fecha última póliza: <strong>{activeConcession.lastPolicyDate}</strong> • Vencimiento calculado:{" "}
-                    <strong>{policyReminderStatus.expirationDate}</strong> (Plazo alerta:{" "}
-                    {activeConcession.reminderDays} días)
+                    {policyReminderStatus.source === "policy" && policyReminderStatus.policyNumber ? (
+                      <>
+                        Póliza <strong>{policyReminderStatus.policyNumber}</strong> • Vencimiento:{" "}
+                        <strong>{policyReminderStatus.expirationDate}</strong> (Alerta:{" "}
+                        {policyReminderStatus.reminderDays} días antes)
+                      </>
+                    ) : (
+                      <>
+                        Vencimiento de póliza: <strong>{policyReminderStatus.expirationDate}</strong> (Alerta:{" "}
+                        {policyReminderStatus.reminderDays} días antes)
+                      </>
+                    )}
                   </p>
                 </div>
               </div>
@@ -585,7 +631,7 @@ export function ArcotelManager({ client, isEmbedded = false }: ArcotelManagerPro
               </div>
 
               <div>
-                <label className="font-bold text-slate-700 block mb-1">Fecha Última Póliza *</label>
+                <label className="font-bold text-slate-700 block mb-1">Fecha de Vencimiento de Póliza *</label>
                 <input
                   type="date"
                   required
@@ -607,6 +653,7 @@ export function ArcotelManager({ client, isEmbedded = false }: ArcotelManagerPro
                   <option value={30}>30 días antes (Recomendado)</option>
                   <option value={45}>45 días antes</option>
                   <option value={60}>60 días antes</option>
+                  <option value={90}>90 días antes</option>
                 </select>
               </div>
 
@@ -1220,19 +1267,31 @@ export function ArcotelManager({ client, isEmbedded = false }: ArcotelManagerPro
           <PoliciesList
             clientId={client?.id}
             clientName={client?.businessName}
-            onOpenNewModal={() => setIsPolicyModalOpen(true)}
+            onOpenNewModal={() => {
+              setEditingPolicy(null);
+              setIsPolicyModalOpen(true);
+            }}
+            onEditPolicy={(policy) => {
+              setEditingPolicy(policy);
+              setIsPolicyModalOpen(true);
+            }}
           />
         </div>
       )}
 
-      {/* MODAL PARA REGISTRO DE POLIZAS ARCOTEL */}
+      {/* MODAL PARA REGISTRO / EDICIÓN DE POLIZAS ARCOTEL */}
       {isPolicyModalOpen && (
         <PolicyModal
           isOpen={isPolicyModalOpen}
-          onClose={() => setIsPolicyModalOpen(false)}
+          onClose={() => {
+            setIsPolicyModalOpen(false);
+            setEditingPolicy(null);
+          }}
           clientId={client?.id}
           clientName={client?.businessName}
           defaultTitleGrantCode={activeConcession.concessionaireCode}
+          defaultReminderDays={activeConcession.reminderDays || 30}
+          policyToEdit={editingPolicy}
         />
       )}
 

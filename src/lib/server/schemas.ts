@@ -132,6 +132,7 @@ export const schemas: Record<string, z.ZodTypeAny> = {
       insuranceCompany: text,
       startDate: date,
       expirationDate: date,
+      reminderDays: z.number().int().positive().max(365).optional(),
       insuredAmount: money,
     })
     .passthrough()
@@ -221,6 +222,7 @@ export const schemas: Record<string, z.ZodTypeAny> = {
 
   // Compras & Proveedores
   suppliers: z.object({ ruc: text, razonSocial: text, email: z.string().email().or(z.literal("")), status: z.enum(["activo", "inactivo"]) }).passthrough(),
+  supplierCategories: z.object({ name: z.string().trim().min(2).max(80), active: z.boolean() }),
   purchaseInvoices: z
     .object({
       supplierId: text,

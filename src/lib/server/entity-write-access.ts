@@ -16,7 +16,7 @@ export function requireEntityWriteAccess(user: UserProfile, entity: string, acti
   if (moduleKey && !canAccessModule(user, moduleKey)) throw new HttpError(403, "No tienes acceso al módulo de este registro.");
   const actions: Record<string, [keyof UserModulePermissions, string]> = {
     clients: ["clientes", "canEditClient"], nodes: ["red", "canManageNodes"], ipPools: ["red", "canAssignIps"],
-    suppliers: ["compras", "canCreateSupplier"], purchaseInvoices: ["compras", "canRegisterPurchase"],
+    suppliers: ["compras", "canCreateSupplier"], supplierCategories: ["compras", "canCreateSupplier"], purchaseInvoices: ["compras", "canRegisterPurchase"],
     monthlyCharges: ["finanzas", "canRegisterReceipts"],
     clientContracts: ["clientes", action === "delete" ? "canDeleteContracts" : "canUploadContracts"],
     clientDocuments: ["clientes", action === "delete" ? "canDeleteContracts" : "canUploadContracts"],

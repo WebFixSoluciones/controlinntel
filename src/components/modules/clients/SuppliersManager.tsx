@@ -1,7 +1,7 @@
 "use client";
 import { ActionIconButton } from "@/components/ui/ActionIconButton";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { useApp } from "@/lib/state";
 import { useToast } from "@/lib/toast-context";
 import {
@@ -16,8 +16,15 @@ import {
   Sparkles,
   Loader2,
   Truck,
+  Settings2,
 } from "lucide-react";
 import { Supplier, SupplierCategory } from "@/types";
+import {
+  canManageSupplierCategories,
+  supplierCategoriesWithDefaults,
+  supplierCategoryLabel,
+  type SupplierCategoryRecord,
+} from "@/lib/supplier-categories";
 import {
   consultarRucSri,
   limpiarIdentificacion,
@@ -27,8 +34,21 @@ import {
 import { Badge } from "@/components/ui/Badge";
 
 export function SuppliersManager() {
-  const { suppliers, addSupplier, updateSupplier, deleteSupplier } = useApp();
+  const { currentUser, suppliers, supplierCategories, addSupplier, updateSupplier, deleteSupplier, saveRecord } = useApp();
   const { showSuccess, showError, showWarning, showConfirm } = useToast();
+
+  const canManageCategories = canManageSupplierCategories(currentUser);
+  const categories = useMemo(() => supplierCategoriesWithDefaults(supplierCategories), [supplierCategories]);
+  const activeCategories = useMemo(() => categories.filter((c) => c.active), [categories]);
+  const filterCategoryOptions = useMemo(() => {
+    const map = new Map<string, string>(categories.map((c) => [c.id, c.name]));
+    for (const s of suppliers) {
+      if (s.category && !map.has(s.category)) {
+        map.set(s.category, supplierCategoryLabel(s.category, categories));
+      }
+    }
+    return [...map.entries()];
+  }, [categories, suppliers]);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [filterCategory, setFilterCategory] = useState("todas");
@@ -37,11 +57,16 @@ export function SuppliersManager() {
   const [editingSupplier, setEditingSupplier] = useState<Supplier | null>(null);
   const [isLookingUpSri, setIsLookingUpSri] = useState(false);
 
+  const [isCategoriesModalOpen, setIsCategoriesModalOpen] = useState(false);
+  const [categoryDraft, setCategoryDraft] = useState<SupplierCategoryRecord | null>(null);
+  const [categoryBusy, setCategoryBusy] = useState(false);
+  const [categoryError, setCategoryError] = useState("");
+
   // Form State
   const [ruc, setRuc] = useState("");
   const [razonSocial, setRazonSocial] = useState("");
   const [nombreComercial, setNombreComercial] = useState("");
-  const [category, setCategory] = useState<SupplierCategory>("fibra_optica");
+  const [category, setCategory] = useState<SupplierCategory>("general");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [address, setAddress] = useState("");
@@ -102,7 +127,7 @@ export function SuppliersManager() {
       setRuc("");
       setRazonSocial("");
       setNombreComercial("");
-      setCategory("fibra_optica");
+      setCategory(activeCategories[0]?.id || "general");
       setEmail("");
       setPhone("");
       setAddress("");
@@ -194,6 +219,25 @@ export function SuppliersManager() {
     );
   };
 
+  const handleSaveCategory = async (item: SupplierCategoryRecord) => {
+    const name = item.name.trim();
+    if (name.length < 2) {
+      setCategoryError("Escribe un nombre de al menos dos caracteres.");
+      return;
+    }
+    setCategoryBusy(true);
+    setCategoryError("");
+    try {
+      await saveRecord("supplierCategories", { name, active: item.active }, item.id || crypto.randomUUID());
+      setCategoryDraft(null);
+      showSuccess("Categoría actualizada", name);
+    } catch (err: any) {
+      setCategoryError(err?.message || "No se pudo guardar la categoría.");
+    } finally {
+      setCategoryBusy(false);
+    }
+  };
+
   const filteredSuppliers = suppliers.filter((s) => {
     const q = searchQuery.toLowerCase().trim();
     const qNoSpaces = q.replace(/\s+/g, "");
@@ -224,20 +268,34 @@ export function SuppliersManager() {
           />
         </div>
 
-        <div className="flex items-center gap-2 w-full sm:w-auto">
+        <div className="flex items-center gap-2 w-full sm:w-auto flex-wrap">
           <select
             value={filterCategory}
             onChange={(e) => setFilterCategory(e.target.value)}
             className="px-3 py-2 bg-[#f8f9ff] border border-[#e2e8f0] rounded-lg text-xs font-medium text-[#434655] focus:outline-hidden focus:border-[#004ac6]"
           >
-            <option value="todas">Categoría</option>
-            <option value="fibra_optica">Fibra Óptica</option>
-            <option value="equipos_networking">Networking</option>
-            <option value="transito_ip">Tránsito IP</option>
-            <option value="ferreteria_infraestructura">Ferretería</option>
-            <option value="servicios_profesionales">Servicios</option>
-            <option value="general">General</option>
+            <option value="todas">Todas las categorías</option>
+            {filterCategoryOptions.map(([id, name]) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
           </select>
+
+          {canManageCategories && (
+            <button
+              type="button"
+              onClick={() => {
+                setCategoryDraft(null);
+                setCategoryError("");
+                setIsCategoriesModalOpen(true);
+              }}
+              className="flex items-center justify-center gap-1.5 px-3 py-2 bg-white hover:bg-[#f8f9ff] text-[#434655] border border-[#cbd5e1] rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap"
+            >
+              <Settings2 className="w-3.5 h-3.5 text-[#004ac6]" />
+              <span>Categorías</span>
+            </button>
+          )}
 
           <button
             onClick={() => handleOpenModal()}
@@ -286,8 +344,8 @@ export function SuppliersManager() {
                       </div>
                     </td>
                     <td className="py-4 px-4">
-                      <Badge className="inline-flex items-center px-2.5 py-0.5 rounded-md text-xs font-bold bg-[#eff4ff] text-[#004ac6] border border-[#bfdbfe] capitalize">
-                        {supplier.category.replace(/_/g, " ")}
+                      <Badge className="inline-flex items-center px-2.5 py-0.5 rounded-md text-xs font-bold bg-[#eff4ff] text-[#004ac6] border border-[#bfdbfe]">
+                        {supplierCategoryLabel(supplier.category, categories)}
                       </Badge>
                     </td>
                     <td className="py-4 px-4">
@@ -432,16 +490,19 @@ export function SuppliersManager() {
                   </label>
                   <select
                     value={category}
-                    onChange={(e) => setCategory(e.target.value as any)}
+                    onChange={(e) => setCategory(e.target.value)}
                     className="w-full px-3 py-2 bg-white border border-[#cbd5e1] rounded-lg text-xs"
                   >
-                    <option value="fibra_optica">Fibra Óptica & Pasivos</option>
-                    <option value="equipos_networking">Equipos Networking & ONTs</option>
-                    <option value="transito_ip">Tránsito IP & Upstream</option>
-                    <option value="ferreteria_infraestructura">Ferretería & Postería</option>
-                    <option value="servicios_profesionales">Servicios Profesionales</option>
-                    <option value="arriendo_espacio_nodo">Arriendo de Espacio / Nodo</option>
-                    <option value="general">General / Varios</option>
+                    {category && !activeCategories.some((item) => item.id === category) && (
+                      <option value={category}>
+                        {supplierCategoryLabel(category, categories)} (inactiva)
+                      </option>
+                    )}
+                    {activeCategories.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.name}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>
@@ -607,6 +668,131 @@ export function SuppliersManager() {
               </div>
             </form>
           </div>
+        </div>
+      )}
+
+      {/* Modal Administrar Categorías de Proveedores */}
+      {isCategoriesModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="supplier-categories-title"
+            className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-xl"
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 bg-[#004ac6] px-5 py-3.5 text-white">
+              <div>
+                <h2 id="supplier-categories-title" className="text-sm font-bold text-white">
+                  Categorías de proveedores
+                </h2>
+                <p className="text-[11px] text-blue-100">
+                  Crea, renombra o desactiva categorías según tu operación
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Cerrar"
+                disabled={categoryBusy}
+                onClick={() => setIsCategoriesModalOpen(false)}
+                className="p-1.5 rounded-lg text-white/80 hover:text-white hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-3 p-5 text-xs">
+              <p className="text-slate-600">
+                Las categorías inactivas salen del formulario de nuevos proveedores, pero conservan el historial de los ya registrados.
+              </p>
+              <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+                {categories.map((item) => (
+                  <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 p-2.5">
+                    <span className="font-semibold text-[#0b1c30]">
+                      {item.name}
+                      {!item.active && <span className="ml-2 font-normal text-slate-400">Inactiva</span>}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <ActionIconButton
+                        action="edit"
+                        label="Renombrar"
+                        type="button"
+                        disabled={categoryBusy}
+                        onClick={() => {
+                          setCategoryError("");
+                          setCategoryDraft(item);
+                        }}
+                      />
+                      <button
+                        type="button"
+                        disabled={categoryBusy}
+                        onClick={() => {
+                          void handleSaveCategory({ ...item, active: !item.active });
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+                      >
+                        {item.active ? "Desactivar" : "Activar"}
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+              {categoryDraft ? (
+                <form
+                  className="flex items-end gap-2 pt-1"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void handleSaveCategory(categoryDraft);
+                  }}
+                >
+                  <label className="flex-1 font-semibold text-[#434655]">
+                    Nombre de la categoría
+                    <input
+                      required
+                      minLength={2}
+                      maxLength={80}
+                      placeholder="Ej: Consultoría Legal, Servicios Básicos..."
+                      value={categoryDraft.name}
+                      onChange={(event) => setCategoryDraft({ ...categoryDraft, name: event.target.value })}
+                      className="mt-1 w-full rounded-lg border border-[#cbd5e1] bg-white px-3 py-2 text-xs text-[#0b1c30] focus:border-[#004ac6] focus:outline-hidden"
+                      autoFocus
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    disabled={categoryBusy}
+                    onClick={() => setCategoryDraft(null)}
+                    className="px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-600 cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={categoryBusy}
+                    className="px-4 py-2 rounded-lg bg-[#004ac6] hover:bg-[#003da6] text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+                  >
+                    {categoryBusy ? "Guardando..." : "Guardar"}
+                  </button>
+                </form>
+              ) : (
+                <button
+                  type="button"
+                  disabled={categoryBusy}
+                  onClick={() => {
+                    setCategoryError("");
+                    setCategoryDraft({ id: "", name: "", active: true });
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#004ac6] hover:bg-[#003da6] text-white text-xs font-bold cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Nueva categoría</span>
+                </button>
+              )}
+              {categoryError && (
+                <p role="alert" className="rounded-lg bg-rose-50 p-2 text-rose-700 font-medium">
+                  {categoryError}
+                </p>
+              )}
+            </div>
+          </section>
         </div>
       )}
     </div>

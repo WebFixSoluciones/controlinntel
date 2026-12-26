@@ -212,6 +212,7 @@ export interface ArcotelPolicy {
   titleGrantCode: string;
   startDate: string;
   expirationDate: string;
+  reminderDays?: number;
   insuredAmount: number;
   status: "vigente" | "por_vencer" | "vencida";
   daysUntilExpiration: number;

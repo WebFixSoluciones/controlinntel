@@ -14,11 +14,12 @@ import type { ArcotelPolicy } from "@/types";
 
 interface PoliciesListProps {
   onOpenNewModal: () => void;
+  onEditPolicy?: (policy: ArcotelPolicy) => void;
   clientId?: string;
   clientName?: string;
 }
 
-export function PoliciesList({ onOpenNewModal, clientId, clientName }: PoliciesListProps) {
+export function PoliciesList({ onOpenNewModal, onEditPolicy, clientId, clientName }: PoliciesListProps) {
   const { policies, clients, deletePolicy, updatePolicy } = useApp();
   const { showConfirm, showSuccess, showError } = useToast();
   const [uploadingPolicyId, setUploadingPolicyId] = useState<string | null>(null);
@@ -147,8 +148,9 @@ export function PoliciesList({ onOpenNewModal, clientId, clientName }: PoliciesL
               </tr>
             ) : visiblePolicies.map((p) => {
               const daysLeft = diffInCalendarDays(getEcuadorDate(), p.expirationDate);
+              const reminderThreshold = p.reminderDays && p.reminderDays > 0 ? p.reminderDays : 30;
               const dynamicStatus: "vencida" | "por_vencer" | "vigente" =
-                daysLeft < 0 ? "vencida" : daysLeft <= 30 ? "por_vencer" : "vigente";
+                daysLeft < 0 ? "vencida" : daysLeft <= reminderThreshold ? "por_vencer" : "vigente";
               const isUrgent = dynamicStatus === "por_vencer";
               const isExpired = dynamicStatus === "vencida";
               const hasFile = Boolean(p.pdfUrl && p.pdfUrl !== "#");
@@ -198,6 +200,9 @@ export function PoliciesList({ onOpenNewModal, clientId, clientName }: PoliciesL
                         ? "Vence hoy"
                         : `Quedan ${daysLeft} días`}
                     </div>
+                    <div className="mt-0.5 text-[10px] font-medium text-slate-400">
+                      Alerta: {reminderThreshold} días antes
+                    </div>
                   </td>
                   <td className="px-4 py-4">
                     {hasFile ? (
@@ -238,6 +243,14 @@ export function PoliciesList({ onOpenNewModal, clientId, clientName }: PoliciesL
                       >
                         <Upload className={`w-3.5 h-3.5 ${uploadingPolicyId === p.id ? "animate-pulse text-[#004ac6]" : ""}`} />
                       </button>
+                      {onEditPolicy && (
+                        <ActionIconButton
+                          action="edit"
+                          type="button"
+                          onClick={() => onEditPolicy(p)}
+                          title="Editar póliza y recordatorio"
+                        />
+                      )}
                       <ActionIconButton action="delete" type="button" onClick={() =>
                           showConfirm(
                             "¿Eliminar Póliza?",

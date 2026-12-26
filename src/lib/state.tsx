@@ -6,6 +6,7 @@ import { ApiError } from "./api-error";
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { ToastProvider } from "./toast-context";
 import type { ExpenseCategory } from "./expense-categories";
+import type { SupplierCategoryRecord } from "./supplier-categories";
 import { LoginScreen } from "@/components/auth/LoginScreen";
 import { ModalFocusGuard } from "@/components/layout/ModalFocusGuard";
 import { BackButton } from "@/components/ui/BackButton";
@@ -167,12 +168,14 @@ interface AppContextType {
   ticketSubjects: TicketSubject[];
   ticketDepartments: TicketDepartmentRecord[];
   ticketAssignees: Pick<UserProfile, "uid" | "displayName" | "role">[];
+  staffDirectory: Pick<UserProfile, "uid" | "displayName" | "role">[];
   userRoleTemplates: UserRoleTemplate[];
   addTicketSubject: (subject: Omit<TicketSubject, "id">) => Promise<void>;
   updateTicketSubject: (id: string, updates: Partial<TicketSubject>) => Promise<void>;
   deleteTicketSubject: (id: string) => Promise<void>;
   expenses: Expense[];
   expenseCategories: ExpenseCategory[];
+  supplierCategories: SupplierCategoryRecord[];
   documentTemplates: DocumentTemplate[];
   monthlyCharges: MonthlyCharge[];
   auditLogs: AuditLog[];
@@ -477,11 +480,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [ticketSubjects, setTicketSubjects] = useState<TicketSubject[]>([]);
   const [ticketDepartmentRecords, setTicketDepartmentRecords] = useState<TicketDepartmentRecord[]>([]);
   const [ticketAssignees, setTicketAssignees] = useState<Pick<UserProfile, "uid" | "displayName" | "role">[]>([]);
+  const [staffDirectory, setStaffDirectory] = useState<Pick<UserProfile, "uid" | "displayName" | "role">[]>([]);
   const [userRoleTemplates, setUserRoleTemplates] = useState<UserRoleTemplate[]>([]);
   const ticketDepartments = useMemo(() => resolveTicketDepartments(ticketDepartmentRecords), [ticketDepartmentRecords]);
   const [expenses, setExpenses] = useState<Expense[]>(INITIAL_EXPENSES);
   const [documentTemplates, setDocumentTemplates] = useState<DocumentTemplate[]>([]);
   const [expenseCategories, setExpenseCategories] = useState<ExpenseCategory[]>([]);
+  const [supplierCategories, setSupplierCategories] = useState<SupplierCategoryRecord[]>([]);
   const [monthlyCharges, setMonthlyCharges] = useState<MonthlyCharge[]>(INITIAL_MONTHLY_CHARGES);
   const [clientAdvances, setClientAdvances] = useState<ClientAdvance[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>(INITIAL_AUDIT_LOGS);
@@ -759,6 +764,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       { name: "billingRemissionGuides", setter: setBillingRemissionGuides, initialData: INITIAL_REMISSION_GUIDES },
       // Compras, Proveedores & Finanzas (P0-09)
       { name: "suppliers", setter: setSuppliers, initialData: INITIAL_SUPPLIERS },
+      { name: "supplierCategories", setter: setSupplierCategories, initialData: [] },
       { name: "purchaseInvoices", setter: setPurchaseInvoices, initialData: INITIAL_PURCHASE_INVOICES },
       { name: "supplierCreditNotes", setter: setSupplierCreditNotes, initialData: INITIAL_SUPPLIER_CREDIT_NOTES },
       { name: "supplierDebitNotes", setter: setSupplierDebitNotes, initialData: INITIAL_SUPPLIER_DEBIT_NOTES },
@@ -781,6 +787,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     });
     if (serverSnapshot.currentUser?.uid === uid) setCurrentUser(serverSnapshot.currentUser);
     setTicketAssignees(Array.isArray(serverSnapshot.ticketAssignees) ? serverSnapshot.ticketAssignees : []);
+    setStaffDirectory(Array.isArray(serverSnapshot.staffDirectory) ? serverSnapshot.staffDirectory : []);
     if (serverSnapshot.sriCompanyConfig?.[0]) setSriCompanyConfig(serverSnapshot.sriCompanyConfig[0]);
     const concession = serverSnapshot.systemConfig?.find((row: any) => row.id === "arcotelConcession");
     setArcotelConcession(normalizeConcession(concession));
@@ -901,6 +908,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         break;
       case "expenseCategories":
         setExpenseCategories(prev => [...prev.filter(category => category.id !== targetId), recordWithId as unknown as ExpenseCategory]);
+        break;
+      case "supplierCategories":
+        setSupplierCategories(prev => [...prev.filter(category => category.id !== targetId), recordWithId as unknown as SupplierCategoryRecord]);
         break;
       case "expenses":
         setExpenses((prev) => {
@@ -2064,9 +2074,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           ticketSubjects,
           ticketDepartments,
           ticketAssignees,
+          staffDirectory,
           userRoleTemplates,
           expenses,
           expenseCategories,
+          supplierCategories,
           documentTemplates,
           monthlyCharges,
           clientAdvances,

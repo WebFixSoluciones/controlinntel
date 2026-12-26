@@ -2,14 +2,7 @@
 // INNTEL CORP - PURCHASES, SUPPLIERS & FINANCE EXTENSIONS
 // ==========================================
 
-export type SupplierCategory =
-  | "transito_ip"
-  | "fibra_optica"
-  | "equipos_networking"
-  | "ferreteria_infraestructura"
-  | "servicios_profesionales"
-  | "arriendo_espacio_nodo"
-  | "general";
+export type SupplierCategory = string;
 
 export interface Supplier {
   id: string;

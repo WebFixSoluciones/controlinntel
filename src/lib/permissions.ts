@@ -29,6 +29,7 @@ export const collectionPermissions = {
   billingRemissionGuides: "manage_network", sriCompanyConfig: "manage_finance",
   // Compras & Proveedores
   suppliers: "manage_finance",
+  supplierCategories: "manage_finance",
   purchaseInvoices: "manage_finance",
   supplierCreditNotes: "manage_finance",
   supplierDebitNotes: "manage_finance",

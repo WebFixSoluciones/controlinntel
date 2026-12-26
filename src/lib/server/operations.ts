@@ -12,6 +12,8 @@ import { simpleDecrypt } from "../crypto-vault.ts";
 import { canReadCollection,canReadBillingDocument,storageName } from "../persistence-contracts.ts";
 import { quoteCompanyDetails } from "../quote-company.ts";
 import { canManageExpenseCategories, expenseCategoriesWithDefaults, expenseCategoryKey, type ExpenseCategory } from "../expense-categories.ts";
+import { canManageSupplierCategories, supplierCategoriesWithDefaults, supplierCategoryKey, type SupplierCategoryRecord } from "../supplier-categories.ts";
+import { diffInCalendarDays, getEcuadorDate } from "../date-utils.ts";
 import { fiscalMetadata } from "./sri-metadata.ts";
 import { servicePriceFields, visibleServiceData } from "../service-visibility.ts";
 import { resolveTicketDepartments } from "../ticket-departments.ts";
@@ -84,8 +86,10 @@ export async function snapshot(user: UserProfile, database?: Firestore) {
       }
       if (entity==="clientProjects"&&!can(user,"manage_finance")) {delete value.estimatedBudget;delete value.executedCost;}
       if (entity==="policies") {
-        value.daysUntilExpiration=Math.ceil((Date.parse(value.expirationDate)-Date.now())/86400000);
-        value.status=value.daysUntilExpiration<0?"vencida":value.daysUntilExpiration<=30?"por_vencer":"vigente";
+        const expDate = typeof value.expirationDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value.expirationDate) ? value.expirationDate : "";
+        value.daysUntilExpiration = expDate ? diffInCalendarDays(getEcuadorDate(), expDate) : Math.ceil((Date.parse(value.expirationDate)-Date.now())/86400000);
+        const reminderThreshold = Number(value.reminderDays) > 0 ? Number(value.reminderDays) : 30;
+        value.status=value.daysUntilExpiration<0?"vencida":value.daysUntilExpiration<=reminderThreshold?"por_vencer":"vigente";
       }
       const visible = visibleServiceData(user, entity, value);
       return redact((entity === "billingInvoices" && value.documentType !== "nota_venta") || fiscalCollections.has(entity) ? fiscalMetadata(visible) : visible);
@@ -104,15 +108,33 @@ export async function snapshot(user: UserProfile, database?: Firestore) {
     return roleCache.get(id)!;
   };
   result.systemUsers = await Promise.all(((result.systemUsers || []) as UserProfile[]).map(async profile => administrationProfile(profile, profile.accessRoleId ? await loadRole(profile.accessRoleId) : undefined)));
-  if (canAccessModule(user, "tickets") && can(user, "manage_tickets")) {
+  const canReadTicketDirectory = canAccessModule(user, "tickets") && can(user, "manage_tickets");
+  const canReadStaffDirectory =
+    canReadTicketDirectory ||
+    canReadCollection(user, "regulatoryTramites") ||
+    canReadCollection(user, "clientProjects") ||
+    canReadCollection(user, "projects");
+  if (canReadStaffDirectory) {
     const directory = await db.collection("users").where("status", "==", "activo").select("displayName", "role", "permissions", "modulePermissions", "permissionModelVersion", "accessRoleId", "permissionOverrides").get();
-    result.ticketAssignees = (await Promise.all(directory.docs.map(async doc => {
+    const resolvedStaff = (await Promise.all(directory.docs.map(async doc => {
       let data = { ...doc.data(), uid: doc.id, status: "activo" } as UserProfile;
       if (data.accessRoleId) { try { data = resolveAssignedRole(data, await loadRole(data.accessRoleId)); } catch { return []; } }
-      return data.displayName && canAccessModule({ ...data, status: "activo" }, "tickets") && can({ ...data, status: "activo" }, "manage_tickets")
-        ? [{ uid: doc.id, displayName: data.displayName, role: data.accessRoleName || data.role }] : [];
+      return data.displayName ? [data] : [];
     }))).flat();
-  } else result.ticketAssignees = [];
+    result.staffDirectory = resolvedStaff.map(member => ({
+      uid: member.uid,
+      displayName: member.displayName,
+      role: member.accessRoleName || member.role,
+    }));
+    result.ticketAssignees = canReadTicketDirectory
+      ? resolvedStaff
+          .filter(member => canAccessModule({ ...member, status: "activo" }, "tickets") && can({ ...member, status: "activo" }, "manage_tickets"))
+          .map(member => ({ uid: member.uid, displayName: member.displayName, role: member.accessRoleName || member.role }))
+      : [];
+  } else {
+    result.staffDirectory = [];
+    result.ticketAssignees = [];
+  }
   return result;
 }
 export async function save(user:UserProfile, entity:Entity, input:DocumentData, id?:string, version?:number, database?: Firestore, ticketCreationId?: string) {
@@ -128,6 +150,7 @@ export async function save(user:UserProfile, entity:Entity, input:DocumentData, 
     input = { ...input }; delete input.estimatedBudget; delete input.executedCost;
   }
   if (entity === "suppliers" && !canAccessSubmodule(user, "personas", "proveedores")) throw new HttpError(403, "No tienes acceso a Proveedores en Personas.");
+  if (entity === "supplierCategories" && !canManageSupplierCategories(user)) throw new HttpError(403, "No tienes permiso para administrar las categorías de proveedores.");
   if (["clientQuotes", "billingQuotes"].includes(entity) && !((canAccessSubmodule(user, "ventas", "cotizaciones") && canUser(user, "ventas", "canCreateQuotes")) || (entity === "billingQuotes" && canAccessSubmodule(user, "facturacion", "cotizaciones") && canUser(user, "facturacion", "canCreateQuotes")))) throw new HttpError(403, "No tienes permiso para crear o editar cotizaciones.");
   if (entity === "expenseCategories" && !canManageExpenseCategories(user)) throw new HttpError(403, "No tienes permiso para administrar las categorías de gastos.");
   if (["tickets", "ticketSubjects", "ticketDepartments"].includes(entity) && !canAccessModule(user, "tickets")) throw new HttpError(403,"Acceso restringido a Soporte.");
@@ -190,6 +213,13 @@ export async function save(user:UserProfile, entity:Entity, input:DocumentData, 
       const categories = expenseCategoriesWithDefaults(records.docs.map(doc => ({ ...doc.data(), id: doc.id }) as ExpenseCategory));
       if (categories.some(category => category.id !== reference.id && expenseCategoryKey(category.name) === expenseCategoryKey(data.name))) {
         throw new HttpError(409, "Ya existe una categoría de gasto con ese nombre.");
+      }
+    }
+    if (entity === "supplierCategories") {
+      const records = await tx.get(db.collection("supplierCategories"));
+      const categories = supplierCategoriesWithDefaults(records.docs.map(doc => ({ ...doc.data(), id: doc.id }) as SupplierCategoryRecord));
+      if (categories.some(category => category.id !== reference.id && supplierCategoryKey(category.name) === supplierCategoryKey(data.name))) {
+        throw new HttpError(409, "Ya existe una categoría de proveedor con ese nombre.");
       }
     }
     if (entity === "ticketDepartments" || entity === "tickets" || entity === "ticketSubjects") {
@@ -312,6 +342,7 @@ export async function remove(user:UserProfile,entity:Entity,id:string,version?:n
   requireEntityWriteAccess(user, entity, "delete");
   if (!schemas[entity]) throw new HttpError(400,"Eliminación no permitida.");
   if (entity === "expenseCategories") throw new HttpError(400, "Desactiva la categoría para conservar el historial de gastos.");
+  if (entity === "supplierCategories") throw new HttpError(400, "Desactiva la categoría para conservar el historial de proveedores.");
   if (entity === "expenses") throw new HttpError(400, "El gasto está vinculado a un movimiento de caja y requiere conciliación.");
   if (entity !== "documentTemplates") requirePermission(user,collectionPermissions[entity]);
   if (entity === "documentTemplates" && !canManageTemplates(user)) throw new HttpError(403, "No tienes permiso para administrar plantillas.");

@@ -56,6 +56,7 @@ export function ClientTasksTab({ client }: ClientTasksTabProps) {
     regulatoryTramites,
     currentUser,
     systemUsers,
+    staffDirectory,
     addClientProjectTask,
     updateClientProjectTask,
     moveProjectTaskColumn,
@@ -555,9 +556,9 @@ export function ClientTasksTab({ client }: ClientTasksTabProps) {
         >
           <option value="todos">Todo el Equipo de Trabajo</option>
           <option value="mis_tareas">Solo Mis Tareas Asignadas</option>
-          {systemUsers.map((u) => (
+          {(staffDirectory.length > 0 ? staffDirectory : systemUsers).map((u) => (
             <option key={u.uid} value={u.displayName}>
-              {u.displayName} ({u.role})
+              {u.displayName}{u.role ? ` (${u.role})` : ""}
             </option>
           ))}
         </select>

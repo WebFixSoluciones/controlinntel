@@ -49,8 +49,12 @@ export function RenewalNotificationMenu() {
     [canReadRenewals, clients, clientServices, today]);
   const policyAlerts = useMemo(() => canReadPolicies ? policies
     .filter(policy => validDate(policy.expirationDate))
-    .map(policy => ({ ...policy, remaining: diffInCalendarDays(today, policy.expirationDate) }))
-    .filter(policy => policy.remaining <= 30)
+    .map(policy => ({
+      ...policy,
+      remaining: diffInCalendarDays(today, policy.expirationDate),
+      reminderThreshold: policy.reminderDays && policy.reminderDays > 0 ? policy.reminderDays : 30,
+    }))
+    .filter(policy => policy.remaining <= policy.reminderThreshold)
     .sort((a, b) => a.remaining - b.remaining) : [], [canReadPolicies, policies, today]);
   const urgentTickets = useMemo(() => canReadTickets ? tickets.filter(ticket =>
     !isClosedTicketStatus(ticket.status) && (ticket.priority === "alta" || ticket.priority === "critica")) : [],

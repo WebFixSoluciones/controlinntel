@@ -82,6 +82,7 @@ export function ProjectTaskModal({
     nodes,
     projects,
     systemUsers,
+    staffDirectory,
     currentUser,
     regulatoryTramites,
     updateRegulatoryTramite,
@@ -91,6 +92,23 @@ export function ProjectTaskModal({
   } = useApp();
   const showFinancialAmounts = canViewFinancialAmounts(currentUser);
   const { showSuccess, showError } = useToast();
+
+  const assignableUsers = useMemo(() => {
+    const source = staffDirectory.length > 0 ? staffDirectory : systemUsers;
+    const map = new Map<string, { uid: string; displayName: string; role: string }>();
+    for (const user of source) {
+      if (!user?.displayName) continue;
+      map.set(user.uid, { uid: user.uid, displayName: user.displayName, role: String(user.role || "") });
+    }
+    if (currentUser?.uid && currentUser?.displayName && !map.has(currentUser.uid)) {
+      map.set(currentUser.uid, {
+        uid: currentUser.uid,
+        displayName: currentUser.displayName,
+        role: String(currentUser.accessRoleName || currentUser.role || ""),
+      });
+    }
+    return [...map.values()];
+  }, [staffDirectory, systemUsers, currentUser]);
 
   const [activeTab, setActiveTab] = useState<"general" | "presupuesto" | "checklist" | "tramites" | "bitacora">("general");
 
@@ -217,7 +235,7 @@ export function ProjectTaskModal({
       setColumn(initialCol);
       setPriority("media");
 
-      const defaultUser = systemUsers.find((u) => u.role === "tecnico") || systemUsers[0];
+      const defaultUser = assignableUsers.find((u) => u.role === "tecnico") || assignableUsers[0];
       setAssignedTo(defaultUser ? defaultUser.displayName : "Cuadrilla NOC");
       setAssignedToId(defaultUser ? defaultUser.uid : "");
 
@@ -244,7 +262,7 @@ export function ProjectTaskModal({
     availableColumns,
     clients,
     nodes,
-    systemUsers,
+    assignableUsers,
   ]);
 
   if (!isOpen) return null;
@@ -726,14 +744,17 @@ export function ProjectTaskModal({
                     value={assignedToId}
                     onChange={(e) => {
                       setAssignedToId(e.target.value);
-                      const u = systemUsers.find((usr) => usr.uid === e.target.value);
+                      const u = assignableUsers.find((usr) => usr.uid === e.target.value);
                       if (u) setAssignedTo(u.displayName);
                     }}
                     className="w-full text-xs px-3 py-2 rounded-xl border border-slate-200 bg-white focus:outline-hidden focus:border-[#004ac6] focus:ring-1 focus:ring-[#004ac6] transition-all"
                   >
-                    {systemUsers.map((u) => (
+                    {assignedToId && !assignableUsers.some((u) => u.uid === assignedToId) && (
+                      <option value={assignedToId}>{assignedTo || assignedToId}</option>
+                    )}
+                    {assignableUsers.map((u) => (
                       <option key={u.uid} value={u.uid}>
-                        {u.displayName} ({u.role.toUpperCase()})
+                        {u.displayName}{u.role ? ` (${u.role.toUpperCase()})` : ""}
                       </option>
                     ))}
                   </select>
