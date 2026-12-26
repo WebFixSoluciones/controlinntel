@@ -26,6 +26,7 @@ import { TicketDetail } from "./TicketDetail";
 import { TicketSubjectsModal } from "./TicketSubjectsModal";
 import { Badge } from "@/components/ui/Badge";
 import { badgeTone } from "@/lib/badge-tone";
+import { DocumentTablePagination, useDocumentPagination } from "@/components/ui/DocumentTablePagination";
 
 interface TicketsBoardProps {
   onOpenNewModal: () => void;
@@ -115,6 +116,8 @@ export function TicketsBoard({ onOpenNewModal }: TicketsBoardProps) {
       })
       .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   }, [tickets, query, filterStatus, filterDepartment, filterPriority, filterAssignee]);
+
+  const ticketsPage = useDocumentPagination(filtered, [query, filterStatus, filterDepartment, filterPriority, filterAssignee]);
 
   const numberPreviousTickets = () => {
     showConfirm("Numerar tickets anteriores", "Se asignarán números TK consecutivos y podrás seguir buscando por el número anterior.",
@@ -292,7 +295,7 @@ export function TicketsBoard({ onOpenNewModal }: TicketsBoardProps) {
                   </td>
                 </tr>
               ) : (
-                filtered.map((t) => {
+                ticketsPage.rows.map((t) => {
                   const msgCount = (t.messages || []).length;
                   const internalCount = (t.messages || []).filter((m) => m.isInternal).length;
                   const department = departmentLabel(ticketDepartments, t.department);
@@ -391,6 +394,7 @@ export function TicketsBoard({ onOpenNewModal }: TicketsBoardProps) {
             </tbody>
           </table>
         </div>
+        <DocumentTablePagination {...ticketsPage.controls} />
       </div>
     </div>
   );

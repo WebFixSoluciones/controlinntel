@@ -18,6 +18,7 @@ import {
 import { TicketModal } from "../tickets/TicketModal";
 import { TicketDetail } from "../tickets/TicketDetail";
 import { Badge } from "@/components/ui/Badge";
+import { DocumentTablePagination, useDocumentPagination } from "@/components/ui/DocumentTablePagination";
 
 interface ClientTicketsTabProps {
   client: Client;
@@ -62,6 +63,8 @@ export function ClientTicketsTab({ client }: ClientTicketsTabProps) {
         (t.category && t.category.toLowerCase().includes(q))
     );
   }, [filterMode, openTickets, clientTickets, ticketSearch]);
+
+  const ticketsPage = useDocumentPagination(displayedTickets, [client.id, filterMode, ticketSearch]);
 
   const getPriorityBadge = (priority: TicketPriority) => {
     switch (priority) {
@@ -256,7 +259,7 @@ export function ClientTicketsTab({ client }: ClientTicketsTabProps) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {displayedTickets.map((t) => (
+                {ticketsPage.rows.map((t) => (
                   <tr key={t.id} className="hover:bg-slate-50/70 transition-colors">
                     {/* N° Ticket */}
                     <td className="py-3.5 px-4 font-mono font-bold text-sky-700 whitespace-nowrap truncate">
@@ -332,6 +335,7 @@ export function ClientTicketsTab({ client }: ClientTicketsTabProps) {
             </table>
           </div>
         )}
+        <DocumentTablePagination {...ticketsPage.controls} />
       </div>
 
       {/* Ticket Modal for this client */}

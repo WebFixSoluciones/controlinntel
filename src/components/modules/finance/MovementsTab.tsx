@@ -18,6 +18,7 @@ import {
 import { formatFinanceCategory } from "./FinanceDashboard";
 import { expenseCategoriesWithDefaults } from "@/lib/expense-categories";
 import { Badge } from "@/components/ui/Badge";
+import { DocumentTablePagination, useDocumentPagination } from "@/components/ui/DocumentTablePagination";
 
 export function MovementsTab() {
   const { financialMovements, bankAccounts, addFinancialMovement, expenseCategories } = useApp();
@@ -92,6 +93,7 @@ export function MovementsTab() {
 
     return matchSearch && matchType && matchBank;
   }).sort(compareDatesDescending);
+  const movementsPage = useDocumentPagination(filteredMovements, [searchQuery, filterType, filterBank]);
 
   return (
     <div className="space-y-3">
@@ -167,7 +169,7 @@ export function MovementsTab() {
                 </td>
               </tr>
             ) : (
-              filteredMovements.map((m) => {
+              movementsPage.rows.map((m) => {
                 const isIngreso = m.type === "ingreso";
 
                 return (
@@ -214,6 +216,7 @@ export function MovementsTab() {
             )}
           </tbody>
         </table>
+        <DocumentTablePagination {...movementsPage.controls} />
       </div>
 
       {/* Modal Nuevo Movimiento */}

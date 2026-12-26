@@ -32,6 +32,7 @@ import {
   limpiarEmailSri,
 } from "@/lib/sri-service";
 import { Badge } from "@/components/ui/Badge";
+import { DocumentTablePagination, useDocumentPagination } from "@/components/ui/DocumentTablePagination";
 
 export function SuppliersManager() {
   const { currentUser, suppliers, supplierCategories, addSupplier, updateSupplier, deleteSupplier, saveRecord } = useApp();
@@ -253,6 +254,8 @@ export function SuppliersManager() {
     return matchSearch && matchCat;
   });
 
+  const suppliersPage = useDocumentPagination(filteredSuppliers, [searchQuery, filterCategory]);
+
   return (
     <div className="space-y-6">
       {/* Unified Toolbar */}
@@ -332,7 +335,7 @@ export function SuppliersManager() {
                   </td>
                 </tr>
               ) : (
-                filteredSuppliers.map((supplier) => (
+                suppliersPage.rows.map((supplier) => (
                   <tr key={supplier.id} className="hover:bg-[#f8f9ff] transition-colors">
                     <td className="py-4 px-5">
                       <div className="ui-emphasis font-bold text-[#0b1c30] text-sm">{supplier.razonSocial}</div>
@@ -409,6 +412,8 @@ export function SuppliersManager() {
             </tbody>
           </table>
         </div>
+
+        <DocumentTablePagination {...suppliersPage.controls} />
 
         {/* Institutional Table Footer */}
         <div className="p-3 px-5 border-t border-[#e2e8f0] bg-[#f8f9ff] flex items-center justify-between text-xs text-[#737686]">

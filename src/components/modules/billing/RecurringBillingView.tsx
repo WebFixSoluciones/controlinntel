@@ -36,6 +36,7 @@ import {
   ClipboardList,
 } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
+import { DocumentTablePagination, useDocumentPagination } from "@/components/ui/DocumentTablePagination";
 import { RecurringScheduleControl } from "./RecurringScheduleControl";
 
 const MONTHS = [
@@ -414,6 +415,21 @@ export function RecurringBillingView({ onOpenInvoiceRide }: RecurringBillingView
       })
       .sort((a, b) => a.renewal.daysLeft - b.renewal.daysLeft);
   }, [clientServices, clients, frequencyFilter, searchQuery, renewalFilter, periodKey]);
+
+  const lotePage = useDocumentPagination(filteredLoteRows, [
+    selectedMonth,
+    String(selectedYear),
+    searchQuery,
+    frequencyFilter,
+    loteStatusFilter,
+  ]);
+  const renewalsPage = useDocumentPagination(enrichedServices, [
+    selectedMonth,
+    String(selectedYear),
+    searchQuery,
+    frequencyFilter,
+    renewalFilter,
+  ]);
 
   // Summary KPIs
   const summaryStats = useMemo(() => {
@@ -895,7 +911,7 @@ export function RecurringBillingView({ onOpenInvoiceRide }: RecurringBillingView
                     </td>
                   </tr>
                 ) : (
-                  filteredLoteRows.map((row) => {
+                  lotePage.rows.map((row) => {
                     const isExpanded = expandedClientId === row.client.id;
                     const displayAmount = row.rowState === "facturado" ? row.issuedTotal : row.total;
                     const displayIva = row.rowState === "facturado" ? row.issuedIva : row.iva;
@@ -1264,6 +1280,7 @@ export function RecurringBillingView({ onOpenInvoiceRide }: RecurringBillingView
               </tbody>
             </table>
           </div>
+          <DocumentTablePagination {...lotePage.controls} />
         </div>
       )}
 
@@ -1293,7 +1310,7 @@ export function RecurringBillingView({ onOpenInvoiceRide }: RecurringBillingView
                     </td>
                   </tr>
                 ) : (
-                  enrichedServices.map(({ svc, client, renewal, isBillable }) => {
+                  renewalsPage.rows.map(({ svc, client, renewal, isBillable }) => {
                     if (!client) return null;
                     const price = svc.customPrice ?? svc.basePrice ?? 0;
 
@@ -1447,6 +1464,7 @@ export function RecurringBillingView({ onOpenInvoiceRide }: RecurringBillingView
               </tbody>
             </table>
           </div>
+          <DocumentTablePagination {...renewalsPage.controls} />
         </div>
       )}
     </div>

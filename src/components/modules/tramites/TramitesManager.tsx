@@ -17,6 +17,7 @@ import {
   History,
 } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
+import { DocumentTablePagination, useDocumentPagination } from "@/components/ui/DocumentTablePagination";
 
 export function TramitesManager() {
   const { regulatoryTramites, deleteRegulatoryTramite } = useApp();
@@ -53,6 +54,8 @@ export function TramitesManager() {
       return matchesSearch && matchesStatus && matchesEntity;
     });
   }, [regulatoryTramites, searchTerm, statusFilter, entityFilter]);
+
+  const tramitesPage = useDocumentPagination(filteredTramites, [searchTerm, statusFilter, entityFilter]);
 
   const handleDelete = (id: string, docNum: string) => {
     showConfirm(
@@ -300,7 +303,7 @@ export function TramitesManager() {
                   </td>
                 </tr>
               ) : (
-                filteredTramites.map((t) => {
+                tramitesPage.rows.map((t) => {
                   const badge = getStatusBadge(t.dynamicStatus);
 
                   return (
@@ -367,6 +370,7 @@ export function TramitesManager() {
             </tbody>
           </table>
         </div>
+        <DocumentTablePagination {...tramitesPage.controls} />
       </div>
 
       {/* Modal Bitácora de Seguimiento */}

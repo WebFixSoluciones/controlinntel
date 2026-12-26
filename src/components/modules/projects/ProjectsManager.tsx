@@ -1,6 +1,7 @@
 "use client";
 import { ActionIconButton } from "@/components/ui/ActionIconButton";
 import { TableColumns } from "@/components/ui/TableColumns";
+import { DocumentTablePagination, useDocumentPagination } from "@/components/ui/DocumentTablePagination";
 import { badgeTone } from "@/lib/badge-tone";
 
 import React, { useState, useMemo } from "react";
@@ -101,6 +102,8 @@ export function ProjectsManager() {
       return true;
     });
   }, [activeProjects, searchQuery, statusFilter, typeFilter]);
+
+  const projectsPage = useDocumentPagination(filteredProjects, [searchQuery, statusFilter, typeFilter]);
 
   // KPI Metrics calculations
   const kpis = useMemo(() => {
@@ -295,7 +298,7 @@ export function ProjectsManager() {
                   </td>
                 </tr>
               ) : (
-                filteredProjects.map((p) => {
+                projectsPage.rows.map((p) => {
                   // Calculate tasks for this project
                   const pTasks = clientProjects.filter(
                     (t) => t.projectId === p.id || (!t.projectId && t.clientId === p.clientId)
@@ -415,6 +418,7 @@ export function ProjectsManager() {
             </tbody>
           </table>
         </div>
+        <DocumentTablePagination {...projectsPage.controls} />
       </div>
 
       {/* Modal Crear / Editar Proyecto */}
