@@ -2,6 +2,8 @@
 
 import React, { useState, useEffect } from "react";
 import { canViewFinancialAmounts } from "@/lib/permissions";
+import { getEcuadorDate } from "@/lib/date-utils";
+import { addCalendarDays } from "@/lib/project-gantt";
 import { useApp } from "@/lib/state";
 import { ClientSearchSelect } from "@/components/ui/ClientSearchSelect";
 import { useToast } from "@/lib/toast-context";
@@ -41,10 +43,8 @@ export function ProjectModal({
   const [description, setDescription] = useState("");
   const [clientId, setClientId] = useState("");
   const [clientName, setClientName] = useState("");
-  const [startDate, setStartDate] = useState(new Date().toISOString().split("T")[0]);
-  const [endDate, setEndDate] = useState(
-    new Date(Date.now() + 86400000 * 30).toISOString().split("T")[0]
-  );
+  const [startDate, setStartDate] = useState(() => getEcuadorDate());
+  const [endDate, setEndDate] = useState(() => addCalendarDays(getEcuadorDate(), 30));
   const [estimatedBudget, setEstimatedBudget] = useState<number>(0);
   const [executedCost, setExecutedCost] = useState<number>(0);
   const [status, setStatus] = useState<ProjectStatus>("inicio");
@@ -61,9 +61,9 @@ export function ProjectModal({
         projectToEdit.clientName || (cId ? clients.find((c) => c.id === cId)?.businessName || "" : "");
       setClientId(cId);
       setClientName(cName);
-      setStartDate(projectToEdit.startDate || new Date().toISOString().split("T")[0]);
+      setStartDate(projectToEdit.startDate || getEcuadorDate());
       setEndDate(
-        projectToEdit.endDate || new Date(Date.now() + 86400000 * 30).toISOString().split("T")[0]
+        projectToEdit.endDate || addCalendarDays(getEcuadorDate(), 30)
       );
       setEstimatedBudget(projectToEdit.estimatedBudget || 0);
       setExecutedCost(projectToEdit.executedCost || 0);
@@ -77,8 +77,8 @@ export function ProjectModal({
         defaultClientName || (cId ? clients.find((c) => c.id === cId)?.businessName || "" : "");
       setClientId(cId);
       setClientName(cName);
-      setStartDate(new Date().toISOString().split("T")[0]);
-      setEndDate(new Date(Date.now() + 86400000 * 30).toISOString().split("T")[0]);
+      setStartDate(getEcuadorDate());
+      setEndDate(addCalendarDays(getEcuadorDate(), 30));
       setEstimatedBudget(0);
       setExecutedCost(0);
       setStatus("inicio");

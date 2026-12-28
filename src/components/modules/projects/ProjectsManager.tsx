@@ -166,14 +166,24 @@ export function ProjectsManager() {
     );
   };
 
-  // If a project is selected for viewing its Notion-style Canva workspace
+  // If a project is selected for viewing its workspace
   if (activeWorkspaceProject) {
     return (
-      <ProjectWorkspace
-        project={activeWorkspaceProject}
-        onBack={() => setSelectedProjectId(null)}
-        onEditProject={(p) => handleOpenEditProject(p)}
-      />
+      <>
+        <ProjectWorkspace
+          project={activeWorkspaceProject}
+          onBack={() => setSelectedProjectId(null)}
+          onEditProject={(p) => handleOpenEditProject(p)}
+        />
+        <ProjectModal
+          isOpen={isProjectModalOpen}
+          onClose={() => {
+            setIsProjectModalOpen(false);
+            setProjectToEdit(null);
+          }}
+          projectToEdit={projectToEdit}
+        />
+      </>
     );
   }
 
