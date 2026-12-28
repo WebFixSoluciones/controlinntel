@@ -20,7 +20,7 @@ import { canAccessRoute, canAccessSubmodule, canUser, canViewClientServicePart }
 import { useApp } from "@/lib/state";
 import { useToast } from "@/lib/toast-context";
 import { safeNumber } from "@/lib/print-service";
-import { addDays, calculateLines, formatShortMonthYearEs, getServiceRenewalStatus, previewScheduledService, initialServicePeriod, isServiceBillable, resolveInitialRenewalDate, serviceBillingStart, validDate } from "@/lib/commercial-core";
+import { addDays, calculateLines, formatShortMonthYearEs, getServiceRenewalStatus, isServiceIndefinite, previewScheduledService, initialServicePeriod, isServiceBillable, resolveInitialRenewalDate, serviceBillingStart, validDate } from "@/lib/commercial-core";
 import {
   getEcuadorDate,
   formatDateEC,
@@ -473,7 +473,7 @@ export function ClientContractTab({ client }: { client: Client }) {
         billingFrequency: newSvcFreq,
         contractDuration: newSvcDuration,
         contractStartDate: newSvcStartDate,
-        contractEndDate: newSvcEndDate || undefined,
+        contractEndDate: newSvcDuration === "indefinido" ? undefined : (newSvcEndDate || undefined),
         autoRenew: newSvcAutoRenew,
         automaticBillingEnabled: newAutomaticBilling,
         cycleAnchor: newCycleAnchor,
@@ -625,7 +625,7 @@ export function ClientContractTab({ client }: { client: Client }) {
         billingFrequency: editFreq,
         contractDuration: editDuration,
         contractStartDate: editStartDate,
-        contractEndDate: editEndDate,
+        contractEndDate: editDuration === "indefinido" ? "" : editEndDate,
         autoRenew: editAutoRenew,
         automaticBillingEnabled: editAutomaticBilling,
         paymentMethod: editPaymentMethod,
@@ -694,19 +694,23 @@ export function ClientContractTab({ client }: { client: Client }) {
       ? rawPhone
       : `593${rawPhone}`;
 
+    const indefinite = isServiceIndefinite(svc);
     const price = (svc.customPrice ?? svc.basePrice ?? 0).toFixed(2);
     const freqLabel = getFreqLabel(svc.billingFrequency);
-    const renewalDate = svc.nextRenewalDate || "próximo vencimiento";
+    const renewalDate = svc.nextRenewalDate ? formatDateEC(svc.nextRenewalDate) : "próximo ciclo";
     const isHostingOrDom =
-      svc.serviceCategory === "hosting" ||
-      svc.serviceCategory === "dominio" ||
-      svc.planName.toLowerCase().includes("hosting") ||
-      svc.planName.toLowerCase().includes("dominio") ||
-      svc.billingFrequency === "anual";
+      !indefinite &&
+      (svc.serviceCategory === "hosting" ||
+        svc.serviceCategory === "dominio" ||
+        svc.planName.toLowerCase().includes("hosting") ||
+        svc.planName.toLowerCase().includes("dominio") ||
+        svc.billingFrequency === "anual");
 
-    const contractInfo = svc.contractEndDate ? ` (Vigencia de contrato hasta: ${svc.contractEndDate})` : "";
+    const contractInfo = !indefinite && svc.contractEndDate ? ` (Vigencia de contrato hasta: ${formatDateEC(svc.contractEndDate)})` : "";
 
-    const message = isHostingOrDom
+    const message = indefinite
+      ? `Hola *${client.businessName}*, le saludamos de *Control Inntel*. Le recordamos que su servicio continuo *${svc.planName}* (modalidad ${freqLabel} - $${price} + IVA) inicia su próximo ciclo de facturación el *${renewalDate}*. Agradecemos confirmar su continuidad para la emisión correspondiente.`
+      : isHostingOrDom
       ? `Hola *${client.businessName}*, le saludamos de *Control Inntel*. Le recordamos que su servicio de Hosting/Dominio *${svc.planName}* ($${price} + IVA) tiene fecha de renovación/caducidad el *${renewalDate}*${contractInfo}. Por favor confírmenos su renovación para mantener el servicio y la continuidad de sus plataformas.`
       : `Hola *${client.businessName}*, le saludamos de *Control Inntel*. Le informamos que su servicio *${svc.planName}* (modalidad ${freqLabel} - $${price} + IVA) registra fecha de renovación para el *${renewalDate}*${contractInfo}. Le recordamos su renovación para mantener el servicio activo en el presente ciclo.`;
 
@@ -718,23 +722,29 @@ export function ClientContractTab({ client }: { client: Client }) {
 
   // Notify via Email (1 click) con soporte para hosting/dominios anuales y contratos
   const handleNotifyEmail = async (svc: ClientService) => {
+    const indefinite = isServiceIndefinite(svc);
     const price = (svc.customPrice ?? svc.basePrice ?? 0).toFixed(2);
     const freqLabel = getFreqLabel(svc.billingFrequency);
-    const renewalDate = svc.nextRenewalDate || "próximo periodo";
+    const renewalDate = svc.nextRenewalDate ? formatDateEC(svc.nextRenewalDate) : "próximo periodo";
     const isHostingOrDom =
-      svc.serviceCategory === "hosting" ||
-      svc.serviceCategory === "dominio" ||
-      svc.planName.toLowerCase().includes("hosting") ||
-      svc.planName.toLowerCase().includes("dominio") ||
-      svc.billingFrequency === "anual";
+      !indefinite &&
+      (svc.serviceCategory === "hosting" ||
+        svc.serviceCategory === "dominio" ||
+        svc.planName.toLowerCase().includes("hosting") ||
+        svc.planName.toLowerCase().includes("dominio") ||
+        svc.billingFrequency === "anual");
 
-    const contractInfo = svc.contractEndDate ? `\nVigencia del contrato hasta: ${svc.contractEndDate}` : "";
+    const contractInfo = !indefinite && svc.contractEndDate ? `\nVigencia del contrato hasta: ${formatDateEC(svc.contractEndDate)}` : "";
 
-    const subject = isHostingOrDom
+    const subject = indefinite
+      ? `Aviso de Próximo Ciclo de Facturación (${freqLabel}): ${svc.planName}`
+      : isHostingOrDom
       ? `Aviso de Caducidad / Renovación Anual: ${svc.planName} - ${client.businessName}`
       : `Aviso de Renovación de Servicio (${freqLabel}): ${svc.planName}`;
 
-    const body = `Estimado(a) ${client.businessName},\n\nLe saludamos cordialmente de Control Inntel.\n\nLe notificamos que su servicio "${svc.planName}" con tarifa ${freqLabel.toLowerCase()} de $${price} USD (+ IVA) registra fecha de vencimiento/renovación el ${renewalDate}.${contractInfo}\n\nPor favor confírmenos la renovación o continuidad de su servicio para proceder con la emisión del comprobante y garantizar la disponibilidad continua.\n\nAtentamente,\nDepartamento de Facturación y Operaciones\nINNTEL CORP S.A.`;
+    const body = indefinite
+      ? `Estimado(a) ${client.businessName},\n\nLe saludamos cordialmente de Control Inntel.\n\nLe informamos que su servicio continuo "${svc.planName}" con tarifa ${freqLabel.toLowerCase()} de $${price} USD (+ IVA) tiene programado su próximo ciclo de facturación el ${renewalDate}.\n\nEste servicio cuenta con vigencia indefinida (sin caducidad de contrato). Quedamos atentos a cualquier consulta.\n\nAtentamente,\nDepartamento de Facturación y Operaciones\nINNTEL CORP S.A.`
+      : `Estimado(a) ${client.businessName},\n\nLe saludamos cordialmente de Control Inntel.\n\nLe notificamos que su servicio "${svc.planName}" con tarifa ${freqLabel.toLowerCase()} de $${price} USD (+ IVA) registra fecha de vencimiento/renovación el ${renewalDate}.${contractInfo}\n\nPor favor confírmenos la renovación o continuidad de su servicio para proceder con la emisión del comprobante y garantizar la disponibilidad continua.\n\nAtentamente,\nDepartamento de Facturación y Operaciones\nINNTEL CORP S.A.`;
 
     window.open(
       `mailto:${client.email || ""}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`,
@@ -779,7 +789,7 @@ export function ClientContractTab({ client }: { client: Client }) {
                 Alerta de Caducidad: {serviceMetrics.expiringCount} servicio(s) están a punto de caducar o vencidos
               </p>
               <p className="text-[11px] text-amber-800">
-                Servicios de hosting, dominios o ciclos con vencimiento próximo (≤ 15 días) requieren confirmación o cobro para garantizar su continuidad.
+                Contratos con vigencia definida o servicios marcados por renovar requieren confirmación o cobro. Los servicios indefinidos no generan alertas de caducidad.
               </p>
             </div>
           </div>
@@ -1441,7 +1451,7 @@ export function ClientContractTab({ client }: { client: Client }) {
               <tr>
                 <th scope="col">Servicio</th>
                 <th scope="col">Ciclo</th>
-                <th scope="col">Renovación</th>
+                <th scope="col">Próx. ciclo / Vigencia</th>
                 <th scope="col">Estado</th>
                 <th scope="col" className="text-center">Facturar</th>
                 {showPrices && <th scope="col" className="text-right">Tarifa</th>}
@@ -1471,11 +1481,15 @@ export function ClientContractTab({ client }: { client: Client }) {
                     svc.autoRenew && "Renovación prevista",
                     svc.automaticBillingEnabled === false && "Emisión automática desactivada",
                   ].filter(Boolean).join(" · ");
+                  const effectiveDuration = svc.contractDuration || (svc.contractEndDate ? "anual" : "indefinido");
+                  const indefinite = isServiceIndefinite(svc);
                   const billingDetails = [
-                    `Contrato: ${getDurationLabel(svc.contractDuration || "anual")}`,
+                    indefinite
+                      ? "Vigencia: Indefinida (sin caducidad)"
+                      : `Contrato: ${getDurationLabel(effectiveDuration)}`,
                     `Cobro: día ${svc.billingDay ?? 1}`,
                     `Anticipo: día ${svc.advanceNoticeDay ?? 26}`,
-                    svc.contractEndDate && `Fin: ${formatDateEC(svc.contractEndDate)}`,
+                    !indefinite && svc.contractEndDate && `Fin: ${formatDateEC(svc.contractEndDate)}`,
                     svc.lastBilledPeriod ? `Últ. facturado: ${formatShortMonthYearEs(svc.lastBilledPeriod)}` : `Alta: ${svc.installationDate || "—"}`,
                     (svc.lastNotificationPreparedAt || svc.lastNotificationSentAt) && `Aviso preparado: ${svc.lastNotificationPreparedAt || svc.lastNotificationSentAt}`,
                   ].filter(Boolean).join(" · ");

@@ -67,7 +67,10 @@ function schedule(serviceId: string, service: Partial<ClientService>, today: str
   if (start && validDate(start) && start > today) return [];
 
   const targets: { kind: RenewalKind; targetDate: string }[] = [];
-  const endDate = typeof contractEndDate === "string" && validDate(contractEndDate) ? contractEndDate : "";
+  const endDate =
+    service.contractDuration !== "indefinido" && typeof contractEndDate === "string" && validDate(contractEndDate)
+      ? contractEndDate
+      : "";
   if (endDate) targets.push({ kind: "contract_expiration", targetDate: endDate });
   if (typeof nextRenewalDate === "string" && validDate(nextRenewalDate) && (!endDate || nextRenewalDate < endDate)) {
     targets.push({ kind: "cycle_renewal", targetDate: nextRenewalDate });

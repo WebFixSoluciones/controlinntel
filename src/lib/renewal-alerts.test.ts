@@ -46,6 +46,23 @@ test("excludes closed services, unavailable clients and invalid deadlines", () =
   assert.deepEqual(alerts, []);
 });
 
+test("omits expiration and routine cycle alerts for indefinite services unless explicitly marked por_renovar", () => {
+  const alerts = getRenewalAlerts(clients, [
+    { ...service, id: "indef-active", contractDuration: "indefinido", contractEndDate: "2026-11-30", nextRenewalDate: "2026-12-05" },
+    { ...service, id: "indef-manual", status: "por_renovar", contractDuration: "indefinido", contractEndDate: "2026-11-30", nextRenewalDate: "2026-12-05" },
+  ], "2026-12-01");
+
+  assert.deepEqual(alerts, [
+    {
+      serviceId: "indef-manual",
+      clientId: "client",
+      clientName: "Cliente Demo",
+      serviceName: "Internet",
+      deadlines: [{ kind: "renewal", date: "2026-12-05", daysRemaining: 4 }],
+    },
+  ]);
+});
+
 test("the scheduled run summary omits account details and failure messages", () => {
   const run = {
     date: "2026-12-01", status: "partial", issued: 4, reviewCount: 2,

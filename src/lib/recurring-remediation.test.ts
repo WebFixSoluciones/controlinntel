@@ -200,4 +200,55 @@ test("REC-05: getServiceRenewalStatus calibra alertas mensuales (<=5d) vs anuale
   );
   assert.equal(annualWarn.tone, "amber");
   assert.equal(annualWarn.isExpiringSoon, true);
+  assert.ok(!annualWarn.label.toLowerCase().includes("caduc"));
+});
+
+test("REC-06: servicios con contrato indefinido nunca muestran caducidad ni vencimiento, solo estado de ciclo", () => {
+  // Incluso con una fecha contractEndDate heredada o próxima renovación en 4 días, un servicio indefinido no caduca
+  const indefiniteUpcoming = getServiceRenewalStatus(
+    {
+      billingFrequency: "mensual",
+      contractDuration: "indefinido",
+      contractEndDate: "2026-12-01",
+      nextRenewalDate: "2027-01-01",
+      status: "activo",
+    },
+    "2026-12-28"
+  );
+  assert.equal(indefiniteUpcoming.isIndefinite, true);
+  assert.equal(indefiniteUpcoming.isExpiringSoon, false);
+  assert.equal(indefiniteUpcoming.isContractExpired, undefined);
+  assert.equal(indefiniteUpcoming.tone, "emerald");
+  assert.equal(indefiniteUpcoming.label, "Sin caducidad (4d)");
+  assert.equal(badgeTone(indefiniteUpcoming.label), "positive");
+
+  // Servicio indefinido anual a 10 días del próximo ciclo tampoco muestra "A punto de caducar"
+  const indefiniteAnnual = getServiceRenewalStatus(
+    {
+      billingFrequency: "anual",
+      contractDuration: "indefinido",
+      nextRenewalDate: "2027-01-07",
+      status: "activo",
+    },
+    "2026-12-28"
+  );
+  assert.equal(indefiniteAnnual.isExpiringSoon, false);
+  assert.equal(indefiniteAnnual.tone, "emerald");
+  assert.equal(indefiniteAnnual.label, "Sin caducidad (10d)");
+
+  // Si la fecha del próximo ciclo ya pasó, informa "Ciclo pendiente" (amber), nunca "Vencido" ni "Caducado"
+  const indefinitePastCycle = getServiceRenewalStatus(
+    {
+      billingFrequency: "mensual",
+      contractDuration: "indefinido",
+      nextRenewalDate: "2026-12-25",
+      status: "activo",
+    },
+    "2026-12-28"
+  );
+  assert.equal(indefinitePastCycle.isIndefinite, true);
+  assert.equal(indefinitePastCycle.isExpiringSoon, false);
+  assert.equal(indefinitePastCycle.tone, "amber");
+  assert.equal(indefinitePastCycle.label, "Ciclo pendiente (3d)");
+  assert.equal(badgeTone(indefinitePastCycle.label), "warning");
 });

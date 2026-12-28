@@ -5,7 +5,7 @@ import { diffInCalendarDays } from "./date-utils.ts";
 const RENEWAL_NOTICE_DAYS = 15;
 
 type AlertClient = Pick<Client, "id" | "businessName" | "status">;
-type AlertService = Pick<ClientService, "id" | "clientId" | "planName" | "status" | "contractEndDate" | "nextRenewalDate">;
+type AlertService = Pick<ClientService, "id" | "clientId" | "planName" | "status" | "contractDuration" | "contractEndDate" | "nextRenewalDate">;
 
 export type RenewalDeadline = {
   kind: "contractEnd" | "renewal";
@@ -40,8 +40,12 @@ export function getRenewalAlerts(clients: AlertClient[], services: AlertService[
     const client = activeClients.get(service.clientId);
     if (!client) continue;
 
+    const isIndefinite = service.contractDuration === "indefinido";
     const deadlines: RenewalDeadline[] = [];
-    const dates = [["contractEnd", service.contractEndDate], ["renewal", service.nextRenewalDate]] as const;
+    // Servicios indefinidos (sin caducidad) no generan alertas de vencimiento de contrato ni de caducidad rutinaria.
+    const dates = isIndefinite
+      ? (service.status === "por_renovar" ? ([["renewal", service.nextRenewalDate]] as const) : ([] as const))
+      : ([["contractEnd", service.contractEndDate], ["renewal", service.nextRenewalDate]] as const);
     for (const [kind, date] of dates) {
       if (!date || !validDate(date)) continue;
       const daysRemaining = diffInCalendarDays(today, date);

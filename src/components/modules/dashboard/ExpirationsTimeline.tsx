@@ -17,6 +17,7 @@ export function ExpirationsTimeline() {
     return clientServices
       .filter((s) => {
         if (s.status !== "activo" && s.status !== "por_renovar") return false;
+        if (s.contractDuration === "indefinido") return false;
         const client = clients.find((c) => c.id === s.clientId);
         if (!client || client.status === "retirado") return false;
         const isAnnualOrHosting =

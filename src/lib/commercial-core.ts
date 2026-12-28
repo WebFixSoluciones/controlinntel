@@ -91,14 +91,20 @@ export type ServiceRenewalStatus = {
   label: string;
   tone: "rose" | "amber" | "emerald" | "slate";
   daysLeft: number;
+  isIndefinite?: boolean;
   isContractExpired?: boolean;
   isContractExpiringSoon?: boolean;
   isExpiringSoon: boolean;
 };
 
+export function isServiceIndefinite(service: RecordData): boolean {
+  return service?.contractDuration === "indefinido";
+}
+
 export function getServiceRenewalStatus(service: RecordData, today = getEcuadorDate()): ServiceRenewalStatus {
-  const contractEndDate = service.contractEndDate;
-  if (contractEndDate && validDate(contractEndDate) && service.contractDuration !== "indefinido") {
+  const indefinite = isServiceIndefinite(service);
+  const contractEndDate = indefinite ? undefined : service.contractEndDate;
+  if (contractEndDate && validDate(contractEndDate)) {
     const contractDiff = diffInCalendarDays(today, contractEndDate);
     if (contractDiff < 0) {
       if (service.autoRenew === true && service.status === "activo") {
@@ -131,10 +137,44 @@ export function getServiceRenewalStatus(service: RecordData, today = getEcuadorD
 
   const nextDate = service.nextRenewalDate;
   if (!nextDate || !validDate(nextDate)) {
+    if (indefinite) {
+      return { label: "Sin caducidad", tone: "emerald", daysLeft: 999, isIndefinite: true, isExpiringSoon: false };
+    }
     return { label: "Sin fecha", tone: "slate", daysLeft: 999, isExpiringSoon: false };
   }
 
   const diffDays = diffInCalendarDays(today, nextDate);
+
+  // Servicios indefinidos (sin caducidad): nunca se marcan como caducados ni por vencer;
+  // solo informan el estado de su próximo ciclo de facturación.
+  if (indefinite) {
+    if (diffDays < 0) {
+      return {
+        label: `Ciclo pendiente (${Math.abs(diffDays)}d)`,
+        tone: "amber",
+        daysLeft: diffDays,
+        isIndefinite: true,
+        isExpiringSoon: false,
+      };
+    }
+    if (diffDays === 0) {
+      return {
+        label: "Sin caducidad · Ciclo hoy",
+        tone: "emerald",
+        daysLeft: 0,
+        isIndefinite: true,
+        isExpiringSoon: false,
+      };
+    }
+    return {
+      label: `Sin caducidad (${diffDays}d)`,
+      tone: "emerald",
+      daysLeft: diffDays,
+      isIndefinite: true,
+      isExpiringSoon: false,
+    };
+  }
+
   if (diffDays < 0) {
     return {
       label: `Vencido (${Math.abs(diffDays)}d)`,
@@ -164,7 +204,7 @@ export function getServiceRenewalStatus(service: RecordData, today = getEcuadorD
 
   if (diffDays <= 15) {
     return {
-      label: `A punto de caducar (${diffDays}d)`,
+      label: `Por renovar (${diffDays}d)`,
       tone: "amber",
       daysLeft: diffDays,
       isExpiringSoon: true,
@@ -209,8 +249,9 @@ function servicePeriod(service: RecordData, month: number, year: number) {
   if (service.status !== "activo" || service.isBillableInCurrentCycle === false) return skip("Servicio no activo o no facturable.");
   const start = serviceBillingStart(service);
   if (!start || !validDate(start)) return skip("Falta fecha válida de activación.");
+  const effectiveContractEnd = isServiceIndefinite(service) ? undefined : service.contractEndDate;
   if (service.contractStartDate && start < service.contractStartDate) return skip("El inicio del período debe coincidir con el inicio del contrato o ser posterior.");
-  if (service.contractEndDate && (!validDate(service.contractEndDate) || start > service.contractEndDate)) return skip("El inicio del período debe estar dentro de la vigencia del contrato.");
+  if (effectiveContractEnd && (!validDate(effectiveContractEnd) || start > effectiveContractEnd)) return skip("El inicio del período debe estar dentro de la vigencia del contrato.");
   const months = frequencies[service.billingFrequency || "mensual"];
   if (!months) return skip("Frecuencia no válida.");
   const selected = `${year}-${String(month).padStart(2, "0")}-01`;
@@ -222,14 +263,14 @@ function servicePeriod(service: RecordData, month: number, year: number) {
   if (!isServiceBillable(service, periodStart.slice(0, 7))) return skip("Servicio excluido de este período.");
   if (periodStart < start && !service.firstPeriodPolicy) return skip("Define la política del primer período parcial.");
   let autoRenewedContractEndDate: string | undefined;
-  if (service.contractEndDate) {
-    const exceedsStart = periodStart > service.contractEndDate;
-    const exceedsEnd = periodEnd > addDays(service.contractEndDate, 1);
+  if (effectiveContractEnd) {
+    const exceedsStart = periodStart > effectiveContractEnd;
+    const exceedsEnd = periodEnd > addDays(effectiveContractEnd, 1);
     if (exceedsStart || exceedsEnd) {
-      if (service.autoRenew === true && service.contractDuration !== "indefinido") {
+      if (service.autoRenew === true) {
         const minInclusiveEnd = addDays(periodEnd, -1);
         autoRenewedContractEndDate = extendContractEndDate(
-          service.contractEndDate,
+          effectiveContractEnd,
           service.contractDuration,
           minInclusiveEnd,
           Math.max(12, months)

@@ -1110,6 +1110,11 @@ test("Editar un servicio conserva su nombre elegido y permite quitar la vigencia
   assert.equal(edited.planName, "Servicio actualizado");
   assert.equal(edited.contractEndDate, undefined);
   assert.equal(edited.paymentMethod, "transferencia");
+
+  // Incluso si se pasa contractDuration="indefinido" sin enviar contractEndDate vacío, el servidor limpia la fecha límite heredada
+  const dated = await run(db, "assignService", servicePayload({ planName: "Con plazo", contractDuration: "anual", contractEndDate: "2026-11-30" }));
+  await run(db, "editService", { id: dated.id, contractDuration: "indefinido" });
+  assert.equal(db.row("clientServices", dated.id).contractEndDate, undefined);
 });
 
 test("Anular cancela el cobro y permite reemitir manualmente con otro número, una sola vez", async t => {

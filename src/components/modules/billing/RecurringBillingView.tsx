@@ -12,6 +12,7 @@ import {
   formatShortMonthYearEs,
   getServiceRenewalStatus,
   isServiceBillable,
+  isServiceIndefinite,
   planManualServicePeriod,
 } from "@/lib/commercial-core";
 import { useSearchParams } from "next/navigation";
@@ -287,9 +288,24 @@ export function RecurringBillingView({ onOpenInvoiceRide }: RecurringBillingView
         } else if (rowState === "facturado" && nextRenewalDate) {
           keyDateLabel = formatDateEC(nextRenewalDate);
           const diff = diffInCalendarDays(today, nextRenewalDate);
-          keyDateSubtext =
-            diff > 0 ? `Renueva en ${diff} días` : diff === 0 ? "Renueva hoy" : `Vencido ${Math.abs(diff)}d`;
-          keyDateTone = diff < 0 ? "rose" : "emerald";
+          const allIndefinite = matchingFreqServices.every((s) => isServiceIndefinite(s));
+          if (allIndefinite) {
+            keyDateSubtext =
+              diff > 0
+                ? `Próx. ciclo en ${diff} días`
+                : diff === 0
+                ? "Ciclo hoy"
+                : `Ciclo pendiente (${Math.abs(diff)}d)`;
+            keyDateTone = diff < 0 ? "amber" : "emerald";
+          } else {
+            keyDateSubtext =
+              diff > 0
+                ? `Renueva en ${diff} días`
+                : diff === 0
+                ? "Renueva hoy"
+                : `Ciclo pendiente (${Math.abs(diff)}d)`;
+            keyDateTone = diff < 0 ? "amber" : "emerald";
+          }
         } else if (nextRenewalDate) {
           keyDateLabel = formatDateEC(nextRenewalDate);
           keyDateSubtext = excludedPlans[0] && !excludedPlans[0].plan.eligible ? excludedPlans[0].plan.reason : "Fuera de ciclo";
@@ -605,11 +621,14 @@ export function RecurringBillingView({ onOpenInvoiceRide }: RecurringBillingView
       ? rawPhone
       : `593${rawPhone}`;
 
+    const indefinite = isServiceIndefinite(svc);
     const price = (svc.customPrice ?? svc.basePrice ?? 0).toFixed(2);
-    const freq = svc.billingFrequency === "anual" ? "anual" : "mensual";
+    const freq = svc.billingFrequency === "anual" ? "anual" : svc.billingFrequency || "mensual";
     const due = svc.nextRenewalDate ? formatDateEC(svc.nextRenewalDate) : `${selectedMonth} ${selectedYear}`;
 
-    const text = `Hola *${client.businessName}*, le saludamos de *Control Inntel*. Le recordamos que su servicio *${svc.planName}* (ciclo ${freq} - $${price} + IVA) tiene fecha de renovación el *${due}*. Por favor confírmenos su renovación para mantener activo el servicio.`;
+    const text = indefinite
+      ? `Hola *${client.businessName}*, le saludamos de *Control Inntel*. Le recordamos que su servicio continuo *${svc.planName}* (ciclo ${freq} - $${price} + IVA) tiene programado su próximo ciclo de facturación el *${due}*.`
+      : `Hola *${client.businessName}*, le saludamos de *Control Inntel*. Le recordamos que su servicio *${svc.planName}* (ciclo ${freq} - $${price} + IVA) tiene fecha de renovación el *${due}*. Por favor confírmenos su renovación para mantener activo el servicio.`;
 
     window.open(`https://wa.me/${cleanPhone}?text=${encodeURIComponent(text)}`, "_blank");
     await updateClientService(svc.id, {
@@ -619,12 +638,17 @@ export function RecurringBillingView({ onOpenInvoiceRide }: RecurringBillingView
 
   // Email 1-click reminder
   const handleNotifyEmail = async (client: Client, svc: ClientService) => {
+    const indefinite = isServiceIndefinite(svc);
     const price = (svc.customPrice ?? svc.basePrice ?? 0).toFixed(2);
     const freq = svc.billingFrequency === "anual" ? "Anual" : "Mensual";
     const due = svc.nextRenewalDate ? formatDateEC(svc.nextRenewalDate) : `${selectedMonth} ${selectedYear}`;
 
-    const subject = `Aviso de Renovación de Servicio (${freq}) - ${svc.planName}`;
-    const body = `Estimado(a) ${client.businessName},\n\nLe informamos que su servicio contratado "${svc.planName}" (${freq} - $${price} USD + IVA) registra fecha de renovación para el ${due}.\n\nAgradecemos su confirmación para proceder con la emisión de la factura correspondiente.\n\nAtentamente,\nÁrea de Facturación`;
+    const subject = indefinite
+      ? `Aviso de Próximo Ciclo de Facturación (${freq}) - ${svc.planName}`
+      : `Aviso de Renovación de Servicio (${freq}) - ${svc.planName}`;
+    const body = indefinite
+      ? `Estimado(a) ${client.businessName},\n\nLe informamos que su servicio continuo "${svc.planName}" (${freq} - $${price} USD + IVA, vigencia indefinida sin caducidad) tiene programado su próximo ciclo de facturación para el ${due}.\n\nQuedamos atentos a cualquier consulta.\n\nAtentamente,\nÁrea de Facturación`
+      : `Estimado(a) ${client.businessName},\n\nLe informamos que su servicio contratado "${svc.planName}" (${freq} - $${price} USD + IVA) registra fecha de renovación para el ${due}.\n\nAgradecemos su confirmación para proceder con la emisión de la factura correspondiente.\n\nAtentamente,\nÁrea de Facturación`;
 
     window.open(
       `mailto:${client.email || ""}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`,
@@ -1193,7 +1217,9 @@ export function RecurringBillingView({ onOpenInvoiceRide }: RecurringBillingView
                                                 <div className="font-mono font-semibold text-slate-800">
                                                   {svc.nextRenewalDate ? formatDateEC(svc.nextRenewalDate) : "—"}
                                                 </div>
-                                                <div className="text-[10px] text-emerald-700">Próxima renovación</div>
+                                                <div className="text-[10px] text-emerald-700">
+                                                  {isServiceIndefinite(svc) ? "Próximo ciclo (sin caducidad)" : "Próxima renovación"}
+                                                </div>
                                               </>
                                             ) : svcIssueDate ? (
                                               <>
@@ -1296,7 +1322,7 @@ export function RecurringBillingView({ onOpenInvoiceRide }: RecurringBillingView
                   <th className="py-3 px-4 w-[23%]">Cliente</th>
                   <th className="py-3 px-4 w-[21%]">Servicio</th>
                   <th className="py-3 px-3 w-[13%]">Ciclo</th>
-                  <th className="py-3 px-3 w-[16%]">Próxima Renovación</th>
+                  <th className="py-3 px-3 w-[16%]">Próx. Ciclo / Vigencia</th>
                   <th className="py-3 px-3 text-center w-[10%]">Estado</th>
                   <th className="py-3 px-3 text-right w-[8%]">Tarifa</th>
                   <th className="py-3 px-4 text-right w-[9%]">Acciones</th>
@@ -1334,10 +1360,18 @@ export function RecurringBillingView({ onOpenInvoiceRide }: RecurringBillingView
                           <div className="ui-emphasis font-bold text-slate-800 truncate" title={svc.planName}>
                             {svc.planName}
                           </div>
-                          <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-slate-500">
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-500">
                             <span className="font-semibold uppercase">
                               {svc.billingType === "prepago" ? "Prepago" : "Postpago"}
                             </span>
+                            <span>·</span>
+                            {isServiceIndefinite(svc) ? (
+                              <span className="font-semibold text-emerald-700">Sin caducidad</span>
+                            ) : svc.contractEndDate ? (
+                              <span className="text-slate-600">Vigencia: {formatDateEC(svc.contractEndDate)}</span>
+                            ) : (
+                              <span className="text-slate-500">Ciclo renovable</span>
+                            )}
                             {svc.lastBilledPeriod && (
                               <>
                                 <span>·</span>
