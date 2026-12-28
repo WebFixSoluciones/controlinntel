@@ -25,23 +25,47 @@ const initial=()=>({clients:[{id:"a",businessName:"PRUEBA CLIENTE",identificatio
 const run=(db:Database,action:CommercialCommand["action"],data:Record<string,any>,operationId=randomUUID())=>executeCommercial(user,{action,data,operationId},db as unknown as Firestore);
 const sale=(clientId="a",extra={})=>({clientId,documentType:"nota_venta",status:"registrado",date:"2026-10-01",items:[{id:"line",productId:"srv",name:"Servicio QA",quantity:1,unitPrice:100,ivaRate:15,discount:0}],paymentMethod:"credito",...extra});
 
-test("Los cobros y movimientos futuros no cambian la cartera ni el saldo bancario", async () => {
+test("Los cobros y pagos aceptan fecha efectiva bancaria (hasta +7 días) y rechazan fechas fuera de ventana sin alterar saldos", async () => {
   const db = new Database(initial());
   const today = getEcuadorDate();
-  const tomorrow = addDays(today, 1);
+  const bankNextBusinessDay = addDays(today, 2); // Ej. sábado 26/12 -> lunes 28/12
+  const tooFarFuture = addDays(today, 8);
   const invoice = await run(db, "issueSale", sale());
   const chargeId = `chg-inv-${invoice.id}`;
   const cobro = { chargeId, bankAccountId: "bank", amount: 40, reference: "PAGO-QA", method: "Transferencia Bancaria" };
-  await assert.rejects(run(db, "payCharge", { ...cobro, date: tomorrow }), /fecha del cobro no puede ser futura/);
+  await assert.rejects(run(db, "payCharge", { ...cobro, date: tooFarFuture }), /fecha del cobro no puede ser futura/);
   await assert.rejects(run(db, "bankMovement", {
-    bankAccountId: "bank", type: "ingreso", category: "ingreso_extraordinario", date: tomorrow, amount: 10,
+    bankAccountId: "bank", type: "ingreso", category: "ingreso_extraordinario", date: tooFarFuture, amount: 10,
   }), /fecha del movimiento debe ser válida y no puede ser futura/);
   assert.equal(db.list("financialMovements").length, 0);
   assert.equal(db.row("bankAccounts", "bank").currentBalance, 1000);
   assert.equal(db.row("monthlyCharges", chargeId).balanceRemaining, 115);
-  const recorded = await run(db, "payCharge", { ...cobro, date: today });
-  assert.equal(db.row("financialMovements", recorded.movementId).date, today);
+
+  // Fecha efectiva bancaria del siguiente día hábil (ej. +2 días) debe registrarse en CxC, banco y CxP
+  const recorded = await run(db, "payCharge", { ...cobro, date: bankNextBusinessDay });
+  assert.equal(db.row("financialMovements", recorded.movementId).date, bankNextBusinessDay);
   assert.equal(db.row("bankAccounts", "bank").currentBalance, 1040);
+  assert.equal(db.row("monthlyCharges", chargeId).balanceRemaining, 75);
+
+  // También CxP (pago a proveedor) con la misma fecha efectiva bancaria
+  const purchase = await run(db, "purchase", {
+    supplierId: "supplier",
+    documentNumber: "001-001-000000111",
+    date: today,
+    paymentCondition: "credito",
+    inventoryStatus: "no_aplica",
+    items: [{ id: "p-1", name: "Servicio proveedor", quantity: 1, unitCost: 50, discount: 0, ivaRate: 0, warehouseId: "wh-1" }],
+  });
+  await run(db, "paySupplier", {
+    purchaseInvoiceId: purchase.id,
+    amount: 50,
+    date: bankNextBusinessDay,
+    bankAccountId: "bank",
+    paymentMethod: "transferencia",
+    reference: "TRF-PROV-28",
+  });
+  assert.equal(db.row("purchaseInvoices", purchase.id).balanceRemaining, 0);
+  assert.equal(db.row("bankAccounts", "bank").currentBalance, 990);
 });
 
 
@@ -432,7 +456,7 @@ test("Las correcciones de anticipos no permiten saldo negativo ni dejan efectos 
   db.row("bankAccounts", "bank").currentBalance = 20;
   await assert.rejects(run(db, "voidAdvance", { id: advance.id }), /sin saldo suficiente/);
   assert.equal(db.row("clientAdvances", advance.id).remaining, 100);
-  await assert.rejects(run(db, "advance", { clientId: "a", amount: 50, date: "2026-11-10", bankAccountId: "bank" }), /futura/);
+  await assert.rejects(run(db, "advance", { clientId: "a", amount: 50, date: "2026-11-20", bankAccountId: "bank" }), /futura/);
 });
 
 test("El costo de venta se captura en servidor y una edición no acepta costos falsificados", async () => {
@@ -491,7 +515,7 @@ test("Los anticipos permiten abonos parciales y se validan nuevamente al confirm
   const command = (amount: number, date = "2026-11-09") => run(db, "applyClientCredit", { chargeId: charge.id, amount, date });
   await assert.rejects(command(91), /saldo a favor/);
   await assert.rejects(command(70, "2026-11-01"), /anterior al anticipo/);
-  await assert.rejects(command(70, "2026-11-10"), /futura/);
+  await assert.rejects(command(70, "2026-11-20"), /futura/);
   const before = structuredClone([...db.rows]);
   db.failCommit = true;
   await assert.rejects(command(70), /Injected/);
@@ -567,7 +591,7 @@ test("La corrección de gastos valida permisos, versión, saldo y vínculo y rev
   await assert.rejects(edit({ expectedVersion: 0 }), /Otro usuario/);
   await assert.rejects(edit({ amount: 1001 }), /Saldo insuficiente/);
   await assert.rejects(edit({ amount: 0 }), /mayor que cero/);
-  await assert.rejects(edit({ expenseDate: "2026-11-08" }), /futura/);
+  await assert.rejects(edit({ expenseDate: "2026-11-20" }), /futura/);
   await assert.rejects(edit({ bankAccountId: "missing" }), /inexistente/);
   const restricted: UserProfile = { ...user, role: "finanzas", permissions: ["manage_finance"], modulePermissions: { finanzas: { enabled: true, submodules: { movimientos: true, bancos: true, cuentas_por_cobrar: true, cuentas_por_pagar: true, reportes: true }, actions: { canViewBankBalances: false, canRegisterReceipts: false, canRegisterExpenses: false, canCancelPayments: false, canExportReports: false } } } };
   for (const action of ["editExpense", "deleteExpense"] as const) {

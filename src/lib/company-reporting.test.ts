@@ -207,14 +207,15 @@ test("La gráfica conserva todo el período seleccionado, incluidos movimientos 
   assert.equal(longHistory.reduce((sum, row) => sum + row.neto, 0), 145);
 });
 
-test("Dashboard y reportes de caja usan el mismo corte y excluyen movimientos no efectivos", () => {
+test("Dashboard y reportes de caja usan el mismo corte, incluyen fecha efectiva bancaria y excluyen movimientos no efectivos o fuera de ventana", () => {
   const from = "2026-12-01", today = "2026-12-07";
   const incoming = { date: today, type: "ingreso", category: "cobro_cliente", amount: 120.30 };
   const outgoing = { date: from, type: "egreso", category: "pago_proveedor", amount: 20.15 };
+  const bankNextBusinessDay = { ...incoming, date: "2026-12-09", amount: 50.00 }; // +2 días (fecha efectiva bancaria)
   const financialMovements = [
-    incoming, outgoing,
+    incoming, outgoing, bankNextBusinessDay,
     { ...incoming, date: "2026-12-07T14:00:00Z", amount: 0.10 },
-    { ...incoming, date: "2026-12-08" },
+    { ...incoming, date: "2026-12-20" }, // > hoy + 7 días -> excluido
     { ...incoming, date: "2026-12-40" },
     { ...incoming, status: "anulada" },
     { ...incoming, status: "anulado" },
@@ -226,15 +227,20 @@ test("Dashboard y reportes de caja usan el mismo corte y excluyen movimientos no
     { ...incoming, category: "transferencia_interna" },
     { ...incoming, type: "otro" },
   ];
-  const expected = { mes: "2026-12", ingresos: 120.4, egresos: 20.15, neto: 100.25 };
+  const expected = { mes: "2026-12", ingresos: 170.4, egresos: 20.15, neto: 150.25 };
   assert.deepEqual(monthlyCashSummary(financialMovements, today).at(-1), expected);
   assert.deepEqual(reportCashSeries(financialMovements, from, "2026-12-31", today), [expected]);
-  assert.deepEqual(summarizeCash(financialMovements, from, today), {
-    totalIngresos: 120.4, totalEgresos: 20.15, devoluciones: 0, saldoNeto: 100.25,
+  assert.deepEqual(summarizeCash(financialMovements, from, "2026-12-14"), {
+    totalIngresos: 170.4, totalEgresos: 20.15, devoluciones: 0, saldoNeto: 150.25,
   });
-  for (const to of ["", today, "2026-12-31"]) {
-    const report = companyPeriodReport({ financialMovements }, from, to, today);
-    assert.deepEqual([report.incoming, report.outgoing, report.cashFlow], [120.4, 20.15, 100.25]);
-    assert.equal(report.movements.length, 3);
+  for (const to of ["", "2026-12-31"]) {
+    const report = companyPeriodReport({
+      bankAccounts: [{ id: "bank", initialBalance: 0, currentBalance: 270.55, createdAt: "2026-11-01" }],
+      financialMovements: financialMovements.map(m => ({ ...m, bankAccountId: "bank" })),
+    }, from, to, today);
+    assert.deepEqual([report.incoming, report.outgoing, report.cashFlow], [170.4, 20.15, 150.25]);
+    assert.equal(report.movements.length, 4);
+    // Saldo al cierre al corte incluye el cobro de fecha efectiva bancaria (2026-12-09) y descuenta el futuro fuera de ventana (2026-12-20)
+    assert.equal(report.banks[0].closing, 150.25);
   }
 });

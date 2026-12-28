@@ -1,4 +1,4 @@
-import { cents, money, chargeBalance, validDate, externalCash, cashTotals, isRecordedFinancialMovement, type RecordData as Row } from "./commercial-core.ts";
+import { cents, money, chargeBalance, validDate, externalCash, cashTotals, isRecordedFinancialMovement, effectiveCashCutoff, type RecordData as Row } from "./commercial-core.ts";
 import { availableClientCredit } from "./client-credit.ts";
 import { getEcuadorDate, addMonthsSafely, compareDatesDescending } from "./date-utils.ts";
 import { compareDocumentsDescending } from "./sales-policy.ts";
@@ -18,10 +18,12 @@ export function purchaseBalance(row: Row) {
 }
 
 export function reportCashSeries(movements: Row[], from = "", to = "", today = getEcuadorDate()) {
-  const cutoff = to && to < today ? to : today;
+  const cutoff = effectiveCashCutoff(to, today);
   const dated = externalCash(movements, from, cutoff);
   const months = dated.map(row => String(row.date).slice(0, 7)).sort();
-  const end = cutoff.slice(0, 7) + "-01";
+  const latestDataMonth = months.at(-1);
+  const effectiveEndMonth = latestDataMonth && latestDataMonth > cutoff.slice(0, 7) ? latestDataMonth : (to && to < today ? to : today).slice(0, 7);
+  const end = effectiveEndMonth + "-01";
   const start = from ? from.slice(0, 7) + "-01" : months[0] ? months[0] + "-01" : addMonthsSafely(end, -5);
   const count = (Number(end.slice(0, 4)) - Number(start.slice(0, 4))) * 12 + Number(end.slice(5, 7)) - Number(start.slice(5, 7)) + 1;
   if (count <= 0) return [];
@@ -89,7 +91,7 @@ export function companyPeriodReport(source: ReportSource, from = "", to = "", to
   const purchases = (source.purchaseInvoices || []).filter(row => active(row) && inReportPeriod(row.date, from, to));
   const expenses = (source.expenses || []).filter(row => active(row) && inReportPeriod(row.expenseDate, from, to));
   const movements = (source.financialMovements || []).filter(isRecordedFinancialMovement);
-  const cutoff = to && to < today ? to : today;
+  const cutoff = effectiveCashCutoff(to, today);
   const cash = externalCash(movements, from, cutoff);
   const totals = cashTotals(cash);
   const saleIds = new Set(sales.map(row => row.id));

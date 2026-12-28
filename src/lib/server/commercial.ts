@@ -4,7 +4,7 @@ import type { UserProfile } from "@/types";
 import { adminServices } from "./admin.ts";
 import { HttpError, requirePermission } from "./security.ts";
 import { digest, recordOperation, type Effect } from "./operation-log.ts";
-import { calculateLines, cents, money, chargeBalance, planManualServicePeriod, scheduledServicePeriods, paymentDueOnIssue, serviceBillingStart, initialServicePeriod, isServiceBillable, nextRenewalAfterPeriod, resolveInitialRenewalDate, validDate, CommercialValidationError, type EligibleServicePeriod, type RecordData as Row } from "../commercial-core.ts";
+import { calculateLines, cents, money, chargeBalance, maxPaymentDateAllowed, planManualServicePeriod, scheduledServicePeriods, paymentDueOnIssue, serviceBillingStart, initialServicePeriod, isServiceBillable, nextRenewalAfterPeriod, resolveInitialRenewalDate, validDate, CommercialValidationError, type EligibleServicePeriod, type RecordData as Row } from "../commercial-core.ts";
 import { roundUnitPrice } from "../pricing.ts";
 import { canCreateSalesClient } from "../sales-workspace.ts";
 import { getEcuadorDate } from "../date-utils.ts";
@@ -25,7 +25,8 @@ export class Context {
   writes = new Map<string, Row>();
   db: Firestore; tx: Transaction; user: UserProfile; operationId: string;
   readonly today: string;
-  constructor(db: Firestore, tx: Transaction, user: UserProfile, operationId: string, today = getEcuadorDate()) {this.db=db;this.tx=tx;this.user=user;this.operationId=operationId;this.today=today;}
+  readonly maxPaymentDate: string;
+  constructor(db: Firestore, tx: Transaction, user: UserProfile, operationId: string, today = getEcuadorDate()) {this.db=db;this.tx=tx;this.user=user;this.operationId=operationId;this.today=today;this.maxPaymentDate=maxPaymentDateAllowed(today);}
   async get(collection: string, id: string, required = true): Promise<Row> {
     if (!id || id.includes("/")) throw new HttpError(400,"Referencia inválida.");
     const key = collection + "/" + id;
@@ -51,7 +52,7 @@ export class Context {
     this.put("clients",{...client,currentBalance:money(charges.reduce((s,c)=>s+chargeBalance(c),0))});
   }
   async bank(amount: number, bankId: string, originId: string, data: Row) {
-    if (!validDate(data.date) || data.date > this.today) throw new HttpError(400, "La fecha del movimiento debe ser válida y no puede ser futura.");
+    if (!validDate(data.date) || data.date > this.maxPaymentDate) throw new HttpError(400, "La fecha del movimiento debe ser válida y no puede ser futura más allá de la ventana bancaria (7 días).");
     const bank=await this.get("bankAccounts",bankId);
     if(bank.status!=="activa") throw new HttpError(400,"La cuenta está inactiva.");
     if(!amount) throw new HttpError(400,"El movimiento debe ser mayor que cero.");
@@ -91,8 +92,8 @@ function checkedDate(value: string | undefined) { const date=value || getEcuador
 
 function saleTransferDate(value: unknown, today: string) {
   if (value === undefined || value === "") return undefined;
-  if (typeof value !== "string" || !validDate(value) || value > today) {
-    throw new HttpError(400, "Ingresa una fecha de transferencia válida que no sea futura.");
+  if (typeof value !== "string" || !validDate(value) || value > maxPaymentDateAllowed(today)) {
+    throw new HttpError(400, "Ingresa una fecha de transferencia válida que no sea futura más allá de la ventana bancaria (7 días).");
   }
   return value;
 }
@@ -101,7 +102,7 @@ async function expenseInput(c: Context, data: Row, old?: Row) {
   const fields = ["supplierId", "supplierName", "bankAccountId", "category", "amount", "expenseDate", "description", "invoiceNumber", "paymentMethod"];
   const input = schemas.expenses.parse(Object.fromEntries(fields.map(key => [key, data[key]])));
   const amount = checkedAmount(input.amount), date = checkedDate(input.expenseDate);
-  if (date > c.today) throw new HttpError(400, "La fecha del gasto no puede ser futura.");
+  if (date > c.maxPaymentDate) throw new HttpError(400, "La fecha del gasto no puede ser futura más allá de la ventana bancaria (7 días).");
   const configured = await c.get("expenseCategories", input.category, false);
   const category = configured.id ? configured : defaultExpenseCategories.find(item => item.id === input.category);
   if (!category?.active && input.category !== old?.category) throw new HttpError(400, "Selecciona una categoría de gasto activa.");
@@ -182,7 +183,7 @@ async function payCharge(c: Context, data: Row) {
   const charge=await c.get("monthlyCharges",data.chargeId), amount=checkedAmount(data.amount);
   if(charge.status==="anulado" || amount>chargeBalance(charge)) throw new HttpError(409,"El abono excede el saldo pendiente o la deuda está anulada.");
   const date=checkedDate(data.date), id=randomUUID();
-  if (date > c.today) throw new HttpError(400,"La fecha del cobro no puede ser futura.");
+  if (date > c.maxPaymentDate) throw new HttpError(400,"La fecha del cobro no puede ser futura más allá de la ventana bancaria (7 días).");
   const reference = typeof data.reference === "string" ? data.reference.trim().slice(0, 200) : "";
   const isWithholding = data.entryType === "withholding" || data.isWithholding === true;
   let withholdingMeta: Row = {};
@@ -875,7 +876,7 @@ async function execute(c:Context, action:CommercialCommand["action"], data:Row):
       const advances = await c.list("clientAdvances", "clientId", charge.clientId);
       const applications = allocateClientCredit(advances, charge.clientId, money(amount));
       const date = checkedDate(data.date);
-      if (date > c.today || applications.some(application => String(advances.find(advance => advance.id === application.advanceId)?.date || "") > date)) {
+      if (date > c.maxPaymentDate || applications.some(application => String(advances.find(advance => advance.id === application.advanceId)?.date || "") > date)) {
         throw new HttpError(400, "La fecha de aplicación no puede ser futura ni anterior al anticipo utilizado.");
       }
       const payments = [];
@@ -886,7 +887,7 @@ async function execute(c:Context, action:CommercialCommand["action"], data:Row):
     }
     case "advance": {
       const client=await c.get("clients",data.clientId), amount=checkedAmount(data.amount), id=randomUUID(), date=checkedDate(data.date);
-      if (date > c.today) throw new HttpError(400, "La fecha del anticipo no puede ser futura.");
+      if (date > c.maxPaymentDate) throw new HttpError(400, "La fecha del anticipo no puede ser futura más allá de la ventana bancaria (7 días).");
       const reference = typeof data.reference === "string" ? data.reference.trim().slice(0, 200) : "";
       const movementId=await c.bank(amount,data.bankAccountId,id,{date,category:"anticipo_cliente",description:`Anticipo ${client.businessName}`,paymentMethod:data.method||"transferencia",referenceNumber:reference});
       const advance={id,clientId:client.id,date,amount:money(amount),remaining:money(amount),clientName:client.businessName,clientRuc:client.identificationNumber,status:"vigente",applications:[],movementId,
@@ -928,7 +929,7 @@ async function execute(c:Context, action:CommercialCommand["action"], data:Row):
       }
       const amount = checkedAmount(data.amount), date = checkedDate(data.date);
       if (amount < used + cents(old.refundedAmount || 0)) throw new HttpError(409, "El importe no puede ser menor que lo ya aplicado o devuelto. Revierte los abonos para reducirlo más.");
-      if (date > c.today || applications.some((application: Row) => application.date && application.date < date)) throw new HttpError(400, "La fecha no puede ser futura ni posterior a un abono realizado con este anticipo.");
+      if (date > c.maxPaymentDate || applications.some((application: Row) => application.date && application.date < date)) throw new HttpError(400, "La fecha no puede ser futura ni posterior a un abono realizado con este anticipo.");
       const client = await c.get("clients", data.clientId);
       if (data.clientId !== old.clientId && (used || cents(old.refundedAmount || 0))) throw new HttpError(409, "No se puede cambiar el cliente de un anticipo ya aplicado o devuelto.");
       const sameBank = data.bankAccountId === sourceBank.id;

@@ -11,7 +11,8 @@ import { useApp } from "@/lib/state";
 import { companyPeriodReport, reportNet, purchaseBalance } from "@/lib/company-reporting";
 import { expenseCategoriesWithDefaults } from "@/lib/expense-categories";
 import { formatFinanceCategory } from "./FinanceDashboard";
-import { getEcuadorDate } from "@/lib/date-utils";
+import { getEcuadorDate, addMonthsSafely } from "@/lib/date-utils";
+import { addDays } from "@/lib/commercial-core";
 import { canUser } from "@/lib/permissions";
 import { canReadBillingDocument, canReadCollection } from "@/lib/persistence-contracts";
 import { downloadReport, type ReportColumn } from "@/lib/report-export";
@@ -145,8 +146,15 @@ export function CompanyReportsPanel({ from, to, onPeriodChange, children }: { fr
       <div className="mt-4 flex flex-wrap items-end gap-3 print:hidden">
         <label className="grid gap-1 font-semibold">Desde<input aria-label="Reportes desde" type="date" value={from} onChange={event => onPeriodChange(event.target.value, to)} className={field} /></label>
         <label className="grid gap-1 font-semibold">Hasta<input aria-label="Reportes hasta" type="date" value={to} onChange={event => onPeriodChange(from, event.target.value)} className={field} /></label>
-        <button type="button" className={button} onClick={() => onPeriodChange(getEcuadorDate().slice(0, 7) + "-01", getEcuadorDate())}>Este mes</button>
-        <button type="button" className={button} onClick={() => onPeriodChange(getEcuadorDate().slice(0, 4) + "-01-01", getEcuadorDate())}>Este año</button>
+        <button type="button" className={button} onClick={() => {
+          const monthStart = getEcuadorDate().slice(0, 7) + "-01";
+          const monthEnd = addDays(addMonthsSafely(monthStart, 1), -1);
+          onPeriodChange(monthStart, monthEnd);
+        }}>Este mes</button>
+        <button type="button" className={button} onClick={() => {
+          const year = getEcuadorDate().slice(0, 4);
+          onPeriodChange(`${year}-01-01`, `${year}-12-31`);
+        }}>Este año</button>
         <button type="button" className={button} onClick={() => onPeriodChange("", "")}>Todo el historial</button>
       </div>
       {tab !== "pagos" && <p className="mt-3 hidden text-slate-500 print:block">{criteria}</p>}

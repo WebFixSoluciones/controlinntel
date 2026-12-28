@@ -4,6 +4,7 @@ import { createSearchMatcher } from "@/lib/search";
 import { ClientSearchSelect } from "@/components/ui/ClientSearchSelect";
 import { DocumentTablePagination, useDocumentPagination } from "@/components/ui/DocumentTablePagination";
 import { compareDatesDescending, getEcuadorDate } from "@/lib/date-utils";
+import { maxPaymentDateAllowed } from "@/lib/commercial-core";
 import { isUnusedAdvance } from "@/lib/client-credit";
 
 import React, { useState, useMemo, useEffect, useRef } from "react";
@@ -1154,7 +1155,7 @@ export function FinanceDashboard({
                   </label>
                   <input id="finance-dashboard-field-13"
                     type="date"
-                    max={getEcuadorDate()}
+                    max={maxPaymentDateAllowed()}
                     required
                     value={advDate}
                     onChange={(e) => setAdvDate(e.target.value)}

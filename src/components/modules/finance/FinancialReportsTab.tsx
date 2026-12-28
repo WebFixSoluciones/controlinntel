@@ -7,7 +7,7 @@ import { DocumentTablePagination, useDocumentPagination } from "@/components/ui/
 
 import React, { useState, useMemo, useEffect, useRef } from "react";
 import { useApp } from "@/lib/state";
-import { chargeBalance, externalCash, money } from "@/lib/commercial-core";
+import { chargeBalance, effectiveCashCutoff, externalCash, money } from "@/lib/commercial-core";
 import { activeReceivables, summarizeOperatingExpenses, summarizeReceivables, summarizeCash } from "@/lib/financial-summary";
 import { compareDatesDescending, getEcuadorDate } from "@/lib/date-utils";
 import { useToast } from "@/lib/toast-context";
@@ -69,7 +69,7 @@ function FinancialReportsDetails({ from, to }: { from: string; to: string }) {
   const monthlyCharges = allCharges.filter(row => inReportPeriod(chargeReportDate(row), from, to));
   const expenses = allExpenses.filter(row => row.status !== "anulado" && inReportPeriod(row.expenseDate, from, to));
   const today = getEcuadorDate();
-  const cashCutoff = to && to < today ? to : today;
+  const cashCutoff = effectiveCashCutoff(to, today);
   const purchaseInvoices = allPurchases.filter(row => !["anulado", "anulada"].includes(String("status" in row ? row.status : "")) && inReportPeriod(row.date, from, to));
   const { showSuccess, showError } = useToast();
   const reportRef = useRef<HTMLDivElement>(null);

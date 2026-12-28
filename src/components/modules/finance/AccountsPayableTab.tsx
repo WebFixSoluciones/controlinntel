@@ -4,6 +4,7 @@ import { createSearchMatcher } from "@/lib/search";
 import { compareDocumentsDescending } from "@/lib/sales-policy";
 import { DocumentTablePagination, useDocumentPagination } from "@/components/ui/DocumentTablePagination";
 import { getEcuadorDate } from "@/lib/date-utils";
+import { maxPaymentDateAllowed } from "@/lib/commercial-core";
 
 import React, { useState } from "react";
 import { useApp } from "@/lib/state";
@@ -339,6 +340,7 @@ export function AccountsPayableTab() {
                   </label>
                   <input id="accounts-payable-tab-field-2"
                     type="date"
+                    max={maxPaymentDateAllowed()}
                     value={paymentDate}
                     onChange={(e) => setPaymentDate(e.target.value)}
                     required

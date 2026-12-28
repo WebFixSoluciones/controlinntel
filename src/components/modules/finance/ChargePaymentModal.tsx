@@ -4,7 +4,7 @@ import { useId, useRef, useState, type FormEvent } from "react";
 import { CreditCard, X } from "lucide-react";
 import { useApp } from "@/lib/state";
 import { useToast } from "@/lib/toast-context";
-import { chargeBalance, money } from "@/lib/commercial-core";
+import { chargeBalance, maxPaymentDateAllowed, money } from "@/lib/commercial-core";
 import { getEcuadorDate } from "@/lib/date-utils";
 import { safeNumber } from "@/lib/print-service";
 import type { MonthlyCharge } from "@/types";
@@ -159,7 +159,7 @@ export function ChargePaymentModal({ charge, onClose }: { charge: MonthlyCharge;
                   <input className={field} type="number" min="0" max={balance} step="0.01" placeholder="0.00" value={withholdingIva} onChange={event => setWithholdingIva(event.target.value)} />
                 </label>
                 <label className="min-w-0 font-semibold">Fecha de emisión de la retención *
-                  <input className={field} type="date" max={getEcuadorDate()} required value={date} onChange={event => setDate(event.target.value)} />
+                  <input className={field} type="date" max={maxPaymentDateAllowed()} required value={date} onChange={event => setDate(event.target.value)} />
                 </label>
                 <div className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
                   <span className="font-semibold text-slate-600 block">Total retenido a aplicar</span>
@@ -179,7 +179,12 @@ export function ChargePaymentModal({ charge, onClose }: { charge: MonthlyCharge;
               <input className={field} type="number" min="0.01" max={source === "advance" ? Math.min(balance, credit.total) : balance} step="0.01" required value={source === "advance" ? creditAmount : amount} onChange={event => source === "advance" ? setCreditAmount(event.target.value) : setAmount(event.target.value)} />
             </label>
             <label className="min-w-0 font-semibold">Fecha del cobro
-              <input className={field} type="date" max={getEcuadorDate()} required value={date} onChange={event => setDate(event.target.value)} />
+              <input className={field} type="date" max={maxPaymentDateAllowed()} required value={date} onChange={event => setDate(event.target.value)} />
+              {date > getEcuadorDate() && (
+                <span className="mt-1 block font-normal text-[11px] text-blue-700">
+                  Fecha efectiva bancaria (próximo día hábil): se reflejará inmediatamente en cartera, bancos y reportes.
+                </span>
+              )}
             </label>
             {source === "new" && <><label className="min-w-0 font-semibold">Forma de pago
               <select className={field} value={method} onChange={event => { setMethod(event.target.value); setAccountId(""); }}>

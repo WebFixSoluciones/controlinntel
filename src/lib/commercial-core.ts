@@ -341,6 +341,27 @@ export function previewScheduledService(service: RecordData, today: string) {
   const first = planServicePeriod(service, month, year, addMonthsSafely(start, 13));
   return { reason: first.eligible ? "No hay un período pendiente para las próximas corridas. Revisa la vigencia en Ventas recurrentes." : first.reason };
 }
+export const MAX_BANK_VALUE_DAYS = 7;
+
+/**
+ * Fecha máxima permitida para cobros, pagos CxP, gastos, anticipos y transferencias:
+ * contempla transferencias bancarias / SPI en fines de semana, feriados o fuera de horario
+ * cuya fecha efectiva bancaria corresponde al próximo día hábil (hasta +7 días).
+ */
+export function maxPaymentDateAllowed(today = getEcuadorDate()): string {
+  return validDate(today) ? addDays(today, MAX_BANK_VALUE_DAYS) : today;
+}
+
+/**
+ * Corte superior unificado para métricas de caja, dashboard y reportes:
+ * respeta cierres históricos (`to < maxDate`) e incluye fechas efectivas bancarias
+ * válidas dentro de la ventana, excluyendo fechas futuras erróneas (> hoy + 7 días).
+ */
+export function effectiveCashCutoff(to = "", today = getEcuadorDate()): string {
+  const maxDate = maxPaymentDateAllowed(today);
+  return to && validDate(to) && to < maxDate ? to : maxDate;
+}
+
 export function addDays(value: string, days: number) {
   if (!validDate(value) || !Number.isInteger(days) || Math.abs(days) > 3650) throw new CommercialValidationError("Fecha o plazo inválido.");
   const date = new Date(value + "T12:00:00Z"); date.setUTCDate(date.getUTCDate() + days);
@@ -383,7 +404,7 @@ export function cashTotals(movements: RecordData[]) {
 
 export function monthlyCashSummary(movements: RecordData[], today: string) {
   const current = today.slice(0, 7) + "-01";
-  const cash = externalCash(movements, addMonthsSafely(current, -5), today);
+  const cash = externalCash(movements, addMonthsSafely(current, -5), effectiveCashCutoff("", today));
   return Array.from({ length: 6 }, (_, index) => {
     const mes = addMonthsSafely(current, index - 5).slice(0, 7);
     return { mes, ...cashTotals(cash.filter(movement => String(movement.date).startsWith(mes))) };

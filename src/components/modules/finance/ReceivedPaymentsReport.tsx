@@ -7,7 +7,7 @@ import { Eye } from "lucide-react";
 import { ActionIconButton } from "@/components/ui/ActionIconButton";
 import { DocumentTablePagination, useDocumentPagination } from "@/components/ui/DocumentTablePagination";
 import { inReportPeriod } from "@/lib/company-reporting";
-import { cents, money, validDate } from "@/lib/commercial-core";
+import { cents, maxPaymentDateAllowed, money, validDate } from "@/lib/commercial-core";
 import { receivedPayments, type ReceivedPayment } from "@/lib/payment-report";
 import { getEcuadorDate } from "@/lib/date-utils";
 import { canUser } from "@/lib/permissions";
@@ -52,13 +52,15 @@ export function ReceivedPaymentsReport({ from, to }: { from: string; to: string 
     && matches(row.reference, row.originDocument, row.documents, row.client, row.ruc));
   const page = useDocumentPagination(results, [from, to, accountId, status, search]);
   const today = getEcuadorDate();
-  const posted = results.filter(row => row.movementId && validDate(row.date) && row.date <= today);
+  const maxAllowedDate = maxPaymentDateAllowed(today);
+  const posted = results.filter(row => row.movementId && validDate(row.date) && row.date <= maxAllowedDate);
   const total = money(posted.reduce((sum, row) => sum + cents(row.amount), 0));
+  const nextBusinessDayPayments = posted.filter(row => row.date > today);
   const withholdings = results.filter(row => row.kind === "Retención SRI");
   const withholdingsTotal = money(withholdings.reduce((sum, row) => sum + cents(row.amount), 0));
   const missingReferences = posted.filter(row => row.status === "Sin comprobante");
   const missingTotal = money(missingReferences.reduce((sum, row) => sum + cents(row.amount), 0));
-  const dateIssues = results.filter(row => row.movementId && (!validDate(row.date) || row.date > today)).length;
+  const dateIssues = results.filter(row => row.movementId && (!validDate(row.date) || row.date > maxAllowedDate)).length;
   const canExport = canUser(currentUser, "finanzas", "canExportReports");
   const canEdit = canUser(currentUser, "finanzas", "canRegisterReceipts");
   const canVoid = canUser(currentUser, "finanzas", "canCancelPayments");
@@ -94,7 +96,8 @@ export function ReceivedPaymentsReport({ from, to }: { from: string; to: string 
         {withholdings.length > 0 && <> · Retenciones SRI (crédito tributario, sin banco): <strong className="text-indigo-700">${withholdingsTotal.toFixed(2)}</strong> ({withholdings.length})</>}
       </p>
       {missingReferences.length > 0 && <p className="text-amber-800 tabular-nums">Sin comprobante bancario: {missingReferences.length} pagos por ${missingTotal.toFixed(2)}</p>}
-      {dateIssues > 0 && <p role="status" className="text-amber-800">{dateIssues} pagos con fecha pendiente de corrección, fuera del total de caja.</p>}
+      {nextBusinessDayPayments.length > 0 && <p role="status" className="text-blue-800">{nextBusinessDayPayments.length} pago(s) con fecha efectiva bancaria próxima (hasta {maxAllowedDate}), incluidos en cartera, bancos y caja.</p>}
+      {dateIssues > 0 && <p role="status" className="text-amber-800">{dateIssues} pagos con fecha fuera de rango pendiente de corrección, fuera del total de caja.</p>}
     </div>
     <div role="region" aria-label="Listado de pagos recibidos" tabIndex={0} className="overflow-x-auto">
       <table className="w-full min-w-[60rem] text-left">

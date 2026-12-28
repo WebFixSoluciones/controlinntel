@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { X } from "lucide-react";
-import { getEcuadorDate } from "@/lib/date-utils";
+import { maxPaymentDateAllowed } from "@/lib/commercial-core";
 import { type ReceivedPayment } from "@/lib/payment-report";
 import { canUser } from "@/lib/permissions";
 import { useApp } from "@/lib/state";
@@ -83,7 +83,7 @@ export function ReceivedPaymentDialog({ row, mode, duplicateCount, onClose }: { 
         {duplicateCount > 1 && <p className="rounded-md bg-amber-50 p-2 text-xs text-amber-900">Esta referencia aparece en {duplicateCount} ingresos de la misma cuenta. El ajuste se aplica solo a este registro.</p>}
         {mode === "view" && <p className="text-xs text-slate-600">{!correction ? "El vínculo del cobro requiere revisión antes de hacer ajustes." : metadataOnly ? "El abono se desaplicó. Puedes corregir la fecha o la referencia del ingreso." : !correction.canVoid ? "El anticipo tiene aplicaciones o devoluciones registradas. Revisa esos movimientos antes de anularlo." : "Ingreso vinculado al registro financiero."}</p>}
         {mode === "edit" && <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2">
-          <label className="text-xs font-medium">Fecha del pago<input type="date" required max={getEcuadorDate()} className={input} value={date} onChange={event => setDate(event.target.value)} /></label>
+          <label className="text-xs font-medium">Fecha del pago<input type="date" required max={maxPaymentDateAllowed()} className={input} value={date} onChange={event => setDate(event.target.value)} /></label>
           <label className="text-xs font-medium">N.º de comprobante del pago<input maxLength={200} className={input} value={reference} onChange={event => setReference(event.target.value)} /></label>
           {!metadataOnly && <>
             <label className="text-xs font-medium">Importe recibido<input type="number" required min={minimum} max={maximum} step="0.01" className={input} value={amount} onChange={event => setAmount(event.target.value)} /></label>

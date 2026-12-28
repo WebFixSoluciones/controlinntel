@@ -10,6 +10,7 @@ import { useApp } from "@/lib/state";
 import { canTradeWithClient } from "@/lib/sales-policy";
 import { api } from "@/lib/api-client";
 import { getEcuadorDate } from "@/lib/date-utils";
+import { maxPaymentDateAllowed } from "@/lib/commercial-core";
 import { downloadAuthorizedFiscalXml } from "@/lib/api-client";
 import { useToast } from "@/lib/toast-context";
 import { InvoiceItem, SriInvoice, Client, InventoryProduct } from "@/types";
@@ -1064,8 +1065,8 @@ export function NewSaleView({
     }
 
     if (paymentSummary.transferencia > 0 && transferenciaFecha &&
-      (!validDate(transferenciaFecha) || transferenciaFecha > getEcuadorDate())) {
-      showError("Revisa la fecha del pago", "Ingresa una fecha de transferencia válida que no sea futura.");
+      (!validDate(transferenciaFecha) || transferenciaFecha > maxPaymentDateAllowed())) {
+      showError("Revisa la fecha del pago", "Ingresa una fecha de transferencia válida que no supere la ventana bancaria (7 días).");
       return false;
     }
 
@@ -2873,7 +2874,7 @@ export function NewSaleView({
                       <input
                         id="new-sale-transfer-date"
                         type="date"
-                        max={getEcuadorDate()}
+                        max={maxPaymentDateAllowed()}
                         value={transferenciaFecha}
                         onChange={event => setTransferenciaFecha(event.target.value)}
                         aria-describedby="new-sale-transfer-date-help"

@@ -2,6 +2,7 @@
 import { calculateLineAmounts } from "@/lib/pricing";
 import { recalculateSaleLine } from "@/lib/sale-calculation";
 import { ActionIconButton } from "@/components/ui/ActionIconButton";
+import { maxPaymentDateAllowed } from "@/lib/commercial-core";
 import { getEcuadorDate } from "@/lib/date-utils";
 
 import React, { useState, useEffect, useRef } from "react";
@@ -823,7 +824,7 @@ export function EditSaleModal({ isOpen, invoice, onClose, onSuccess }: EditSaleM
                   <input
                     id="edit-sale-transfer-date"
                     type="date"
-                    max={getEcuadorDate()}
+                    max={maxPaymentDateAllowed()}
                     value={transferenciaFecha}
                     onChange={event => setTransferenciaFecha(event.target.value)}
                     aria-describedby="edit-sale-transfer-date-help"

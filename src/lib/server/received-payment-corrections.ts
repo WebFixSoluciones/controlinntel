@@ -13,7 +13,7 @@ export function receiptChange(c: Context, movement: Row, data: Row) {
   const { date, bankAccountId } = data;
   const amount = cents(data.amount);
   const method = typeof data.method === "string" ? data.method.trim().slice(0, 100) : "";
-  if (!validDate(date) || date > c.today) throw new HttpError(400, "Ingresa una fecha válida que no sea futura.");
+  if (!validDate(date) || date > c.maxPaymentDate) throw new HttpError(400, "Ingresa una fecha válida que no sea futura más allá de la ventana bancaria (7 días).");
   if (amount <= 0) throw new HttpError(400, "El importe debe ser mayor que cero.");
   if (typeof bankAccountId !== "string" || !bankAccountId || !method) throw new HttpError(400, "Selecciona la cuenta y la forma de pago.");
   if ((bankAccountId !== movement.bankAccountId || amount < cents(movement.amount)) && !canUser(c.user, "finanzas", "canCancelPayments")) {

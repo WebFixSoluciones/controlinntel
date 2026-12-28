@@ -10,6 +10,7 @@ import type { Expense } from "@/types";
 import { useApp } from "@/lib/state";
 import { useToast } from "@/lib/toast-context";
 import { validateMonetaryAmount } from "@/lib/validation-engine";
+import { maxPaymentDateAllowed } from "@/lib/commercial-core";
 import { getEcuadorDate } from "@/lib/date-utils";
 import { canUser } from "@/lib/permissions";
 import { canManageExpenseCategories, expenseCategoriesWithDefaults, expenseCategoryKey, type ExpenseCategory } from "@/lib/expense-categories";
@@ -207,7 +208,7 @@ export function ExpensesManager() {
               </select>
             </label>
             <div className="grid gap-3 sm:grid-cols-2">
-              <label className="font-semibold">Fecha de pago *<input type="date" required max={getEcuadorDate()} value={expenseDate} onChange={e => setExpenseDate(e.target.value)} className={field} /></label>
+              <label className="font-semibold">Fecha de pago *<input type="date" required max={maxPaymentDateAllowed()} value={expenseDate} onChange={e => setExpenseDate(e.target.value)} className={field} /></label>
               <label className="font-semibold">Importe ($) *<input type="number" min="0.01" step="0.01" required value={amount} onChange={e => setAmount(e.target.value)} placeholder="0.00" className={field} /></label>
               <label className="font-semibold">Categoría *
                 <select required value={category} onChange={e => setCategory(e.target.value)} className={field}>
