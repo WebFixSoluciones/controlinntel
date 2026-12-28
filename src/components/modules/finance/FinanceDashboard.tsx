@@ -608,7 +608,7 @@ export function FinanceDashboard({
                     return (
                       <tr key={charge.id} className="hover:bg-[#f8f9ff] transition-colors">
                         {/* Comprobante */}
-                        <td className="px-2 py-1.5">
+                        <td className="px-2 py-1.5" title={charge.serviceDescription || undefined}>
                           <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                             <span className="font-semibold tabular-nums [overflow-wrap:anywhere]">
                               {charge.invoiceNumber || "S/N"}
@@ -617,11 +617,6 @@ export function FinanceDashboard({
                               {isNotaVenta ? "Nota de venta" : "Factura SRI"}
                             </Badge>
                           </div>
-                          {charge.serviceDescription && (
-                            <span className="ui-cell-meta block truncate" title={charge.serviceDescription}>
-                              {charge.serviceDescription}
-                            </span>
-                          )}
                         </td>
 
                         {/* Fecha Venta */}
